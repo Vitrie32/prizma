@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><title>JS: sınıf ve stil</title>
+<style>
+body{margin:0 auto;max-width:640px;padding:16px 24px;font-size:18px}
+.kutu{width:200px;padding:16px;margin:12px 0;border:2px solid #0f6cbd;border-radius:8px}
+.secili{background:#e1f0fb;font-weight:bold}
+.gizle{display:none}
+.kirmizi{border-color:#c50f1f;color:#c50f1f}
+</style></head><body>
+<h1>classList, style, dataset</h1>
+<div id="a" class="kutu">Kutu A</div>
+<div id="b" class="kutu" data-ad="deneme" data-tur-adi="uzun">Kutu B</div>
+<div id="c" class="kutu">Kutu C (gizlenecek)</div>
+<p id="rapor"></p>
+<script>
+var a = document.getElementById("a"), b = document.getElementById("b"), c = document.getElementById("c");
+a.classList.add("secili", "kirmizi");
+a.classList.remove("kirmizi");
+b.style.backgroundColor = "#fff4ce";
+b.style.setProperty("margin-left", "40px");
+b.style.fontSize = "22px";
+c.classList.toggle("gizle");
+var r = [];
+r.push("a.className = " + a.className);
+r.push("b.dataset.ad = " + b.dataset.ad + ", turAdi = " + b.dataset.turAdi);
+r.push("b.style.cssText = " + b.style.cssText);
+r.push("c gizli mi: " + (getComputedStyle(c).display === "none"));
+r.push("a genişlik: " + a.offsetWidth + "px, matches: " + a.matches(".kutu.secili"));
+r.push("querySelectorAll: " + document.querySelectorAll(".kutu").length);
+document.getElementById("rapor").innerHTML = r.join("<br>");
+</script></body></html>

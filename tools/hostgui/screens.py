@@ -106,7 +106,7 @@ class Session:
         self.temp.cleanup()
 
 
-KEY = dict(l=0x26, t=0x14, w=0x11, f=0x21, r=0x13, d=0x20, enter=0x1c, tab=0x0f, esc=1, pgdn=0x151, end=0x14f, home=0x147)
+KEY = dict(f12=0x58, l=0x26, t=0x14, w=0x11, f=0x21, r=0x13, d=0x20, enter=0x1c, tab=0x0f, esc=1, pgdn=0x151, end=0x14f, home=0x147)
 
 
 def ufuk(s):
@@ -171,6 +171,8 @@ def ufuk(s):
     s.key(KEY["esc"])
     s.move(1000, 300)
 
+    js_pages(s, go, base)
+
     # Tabs and bookmarks.
     s.key(KEY["t"], mod=2)
     go(base + "listeler.html")
@@ -181,6 +183,68 @@ def ufuk(s):
     s.settle()
     s.key(0x3e, mod=4)  # Alt+F4 closes the browser
     s.settle()
+
+
+def js_pages(s, go, base):
+    """Pages whose content comes from scripts: counter, to-do list, timers, fetch, storage, validation,
+    styles, an endless loop that must be stopped, errors in the developer console and dialogs."""
+    go(base + "js-sayac.html")
+    s.save("ufuk-js-sayac")
+    for _ in range(3):
+        s.click(353, 364)  # Artır
+    for _ in range(5):
+        s.click(443, 364)  # Azalt: the count ends at -2 and turns red
+    s.save("ufuk-js-sayac-tiklandi")
+    s.click(538, 364)  # Sıfırla, an onclick attribute
+    s.settle()
+
+    go(base + "js-yapilacaklar.html")
+    s.click(493, 256)
+    s.type("Çay demle")
+    s.key(KEY["enter"])  # the submit handler calls preventDefault and adds the item
+    s.click(352, 321)  # a click on the first item crosses it out
+    s.save("ufuk-js-yapilacaklar")
+
+    go(base + "js-form.html")
+    s.click(400, 506)  # empty form: validation errors, the submit is cancelled
+    s.save("ufuk-js-form")
+
+    for page in ("js-fetch", "js-stil"):
+        go(base + page + ".html")
+        s.save("ufuk-" + page)
+    go(base + "js-zamanlayici.html")
+    time.sleep(1.6)
+    s.save("ufuk-js-zamanlayici")
+    go(base + "js-depolama.html")
+    s.save("ufuk-js-depolama")
+    s.key(KEY["r"], mod=2)
+    s.settle()
+    s.save("ufuk-js-depolama-yenilendi")  # the counter went up: localStorage persisted
+
+    go(base + "js-sonsuz.html")
+    time.sleep(4.5)
+    s.save("ufuk-js-sonsuz")
+    s.key(KEY["end"])  # the browser still answers after the loop was cut off
+    s.settle()
+
+    go(base + "js-hata.html")
+    s.key(KEY["f12"])
+    s.type("document.title + ' / ' + [1, 2, 3].map(x => x * 2)")
+    s.key(KEY["enter"])
+    s.save("ufuk-js-konsol")
+    s.key(KEY["f12"])
+
+    go(base + "js-dialog.html")
+    s.click(362, 263)  # alert
+    s.save("ufuk-js-dialog-alert")
+    s.key(KEY["enter"])
+    s.click(465, 263)  # confirm, cancelled with Esc
+    s.key(KEY["esc"])
+    s.click(580, 263)  # prompt
+    s.type("Ali")
+    s.save("ufuk-js-dialog-prompt")
+    s.key(KEY["enter"])
+    s.save("ufuk-js-dialog")
 
 
 def main():

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><title>JS: yapılacaklar</title>
+<style>
+body{margin:0 auto;max-width:640px;padding:16px 24px;font-size:18px}
+input[type=text]{width:360px}
+ul{list-style:none;padding:0}
+li{display:flex;padding:8px 0;border-bottom:1px solid #e0e0e0}
+li span{flex:1}
+li.bitti span{text-decoration:line-through;color:#757575}
+li button{margin-left:8px}
+</style></head><body>
+<h1>Yapılacaklar</h1>
+<form id="form"><input type="text" id="yeni" placeholder="Yeni iş"> <button type="submit">Ekle</button></form>
+<ul id="liste"></ul>
+<p id="ozet"></p>
+<script>
+var isler = [{ad: "Ekmek al", bitti: false}, {ad: "Raporu bitir", bitti: true}, {ad: "Ufuk'u dene", bitti: false}];
+var liste = document.getElementById("liste");
+function ciz() {
+  liste.innerHTML = isler.map(function (is, i) {
+    return '<li class="' + (is.bitti ? "bitti" : "") + '"><span data-i="' + i + '">' + is.ad + '</span><button data-sil="' + i + '">Sil</button></li>';
+  }).join("");
+  document.getElementById("ozet").textContent = isler.filter(function (x) { return !x.bitti; }).length + " iş kaldı, toplam " + isler.length;
+}
+liste.addEventListener("click", function (e) {
+  var t = e.target;
+  if (t.dataset.sil !== undefined) { isler.splice(+t.dataset.sil, 1); ciz(); }
+  else if (t.dataset.i !== undefined) { isler[+t.dataset.i].bitti = !isler[+t.dataset.i].bitti; ciz(); }
+});
+document.getElementById("form").addEventListener("submit", function (e) {
+  e.preventDefault();
+  var girdi = document.getElementById("yeni");
+  if (girdi.value.trim()) { isler.push({ad: girdi.value.trim(), bitti: false}); girdi.value = ""; ciz(); }
+});
+ciz();
+</script></body></html>

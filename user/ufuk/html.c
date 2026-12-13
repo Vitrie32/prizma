@@ -179,7 +179,7 @@ typedef struct {
     Document *d;
     Node *stack[MAX_DEPTH + 1];
     int sp, nodes;
-    bool in_body;
+    bool in_body, fragment;
 } Parser;
 
 static Node *current(Parser *p) { return p->sp ? p->stack[p->sp - 1] : p->d->root; }
@@ -298,13 +298,6 @@ static bool closes_p(int t) {
     }
     return false;
 }
-static bool is_void(int t) {
-    switch (t) {
-    case TAG_BASE: case TAG_BR: case TAG_COL: case TAG_EMBED: case TAG_HR: case TAG_IMG: case TAG_INPUT:
-    case TAG_LINK: case TAG_META: case TAG_PARAM: case TAG_SOURCE: case TAG_TRACK: case TAG_WBR: return true;
-    }
-    return false;
-}
 static bool head_tag(int t) {
     return t == TAG_TITLE || t == TAG_META || t == TAG_LINK || t == TAG_STYLE || t == TAG_SCRIPT || t == TAG_BASE;
 }
@@ -317,6 +310,7 @@ static void merge_attrs(Node *dst, Node *src_attrs_holder) {
 /* Applies the implied-end-tag and table rules for `tag`, then inserts and (unless void) pushes. */
 static Node *start_element(Parser *p, Node *n) {
     int tag = n->tag;
+    if (p->fragment && (tag == TAG_HTML || tag == TAG_HEAD || tag == TAG_BODY)) return NULL; /* ignored in a fragment */
     if (tag == TAG_HTML) {
         ensure_html(p);
         if (p->d->html) merge_attrs(p->d->html, n);
@@ -384,7 +378,7 @@ static Node *start_element(Parser *p, Node *n) {
                          tag == TAG_COL || tag == TAG_STYLE || tag == TAG_SCRIPT || tag == TAG_FORM || tag == TAG_INPUT;
     /* A hidden input or form directly in a table is allowed to stay (old layouts rely on it). */
     insert_node(p, n, table_content);
-    if (!is_void(tag)) push(p, n);
+    if (!dom_is_void(tag)) push(p, n);
     return n;
 }
 
@@ -586,4 +580,17 @@ Document *html_parse(const char *data, size_t len, const char *content_type, con
     if (base_url) d->base_url = uf_strdup(base_url);
     d->dirty = DIRTY_STYLE | DIRTY_LAYOUT;
     return d;
+}
+
+bool html_parse_fragment(Document *d, Node *context, const char *s, size_t len) {
+    Parser *p = calloc(1, sizeof(*p));
+    if (!p) return false;
+    p->d = d;
+    p->fragment = true;
+    p->in_body = true;
+    p->stack[p->sp++] = context;
+    tokenize(p, s, len);
+    free(p);
+    d->dirty |= DIRTY_STYLE | DIRTY_LAYOUT;
+    return true;
 }

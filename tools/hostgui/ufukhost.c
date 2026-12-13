@@ -7,8 +7,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include "../../user/ufuk/ufuk.h"
+#include "../../user/ufuk/jsapi.h"
 
 static char *slurp(const char *path, size_t *len) {
     FILE *f = fopen(path, "rb");
@@ -24,12 +26,46 @@ static char *slurp(const char *path, size_t *len) {
     return buf;
 }
 
+static void stub_dialog(void *ctx, int kind, const char *message, const char *initial, char *out, size_t size) {
+    (void)ctx; (void)message;
+    snprintf(out, size, "%s", kind == 1 ? "1" : kind == 2 ? initial : "");
+}
+
 static Page *load(const char *data, size_t len, int width, int height) {
     Page *p = page_new("Sistem:/Ayarlar/ufuk-test/x.html");
     page_set_html(p, data, len, NULL);
     page_fetch_styles(p);
     page_layout(p, width, height);
     return p;
+}
+
+/* Runs the page's scripts and then its timers for up to `ms` of virtual time; console output goes to
+ * stdout when `show` is set. The page is laid out again afterwards, like the browser does. */
+static JsPage *run_scripts(Page *p, int width, int height, int ms, bool show, bool keep) {
+    if (!js_page_needs_runtime(p)) return NULL;
+    JsDialogs dialogs = {NULL, stub_dialog};
+    JsPage *js = js_page_new(p, &dialogs);
+    if (!js) { if (show) printf("(JS çalışma zamanı başlatılamadı)\n"); return NULL; }
+    js_set_viewport(js, width, height, 0, 0);
+    js_run_page(js);
+    for (int waited = 0; waited < ms; waited += 5) {
+        int t = js_next_timeout(js, true);
+        if (t < 0) break;
+        struct timespec ts = {0, 5 * 1000000L};
+        nanosleep(&ts, NULL);
+        js_tick(js, true);
+    }
+    page_layout(p, width, height);
+    if (show) {
+        for (int i = 0; i < js_console_count(js); i++) {
+            static const char *const names[] = {"log", "info", "uyarı", "hata", ">", "="};
+            const JsConsoleLine *l = js_console_line(js, i);
+            printf("[%s] %s\n", names[l->level], l->text);
+        }
+    }
+    if (keep) return js;
+    js_page_free(js);
+    return NULL;
 }
 
 static int render(int argc, char **argv) {
@@ -39,6 +75,7 @@ static int render(int argc, char **argv) {
     char *html = slurp(argv[2], &len);
     if (!html) { fprintf(stderr, "cannot read %s\n", argv[2]); return 1; }
     Page *p = load(html, len, w, h);
+    run_scripts(p, w, h, 4000, true, false);
     while (page_fetch_next_image(p)) { /* images load from files only on the host */ }
     page_layout(p, w, h);
     Color *px = malloc((size_t)w * h * 4);
@@ -62,6 +99,7 @@ static uint32_t rnd(void) { rng_state ^= rng_state << 13; rng_state ^= rng_state
 static void exercise(const char *data, size_t len) {
     static const int widths[] = {40, 320, 900, 2400};
     Page *p = load(data, len, widths[rnd() % 4], 600);
+    JsPage *js = run_scripts(p, 700, 500, 60, false, true);
     for (int i = 0; i < 4; i++) {
         page_layout(p, widths[i], 500);
         Canvas c = canvas(malloc((size_t)widths[i] * 300 * 4), widths[i], 300, widths[i]);
@@ -70,6 +108,21 @@ static void exercise(const char *data, size_t len) {
         page_paint(p, c, BOX(5, 7, widths[i] / 2, 100), 0);
         free(c.pixels);
         page_hit(p, (int)(rnd() % 3000), (int)(rnd() % 5000), NULL);
+    }
+    if (js) { /* the page's scripts see input: clicks, keys and typing at random elements, then console code */
+        Node *all[64];
+        int n = 0;
+        for (Node *q = p->doc->all; q && n < 64; q = q->all_next) if (q->type == NODE_ELEMENT) all[n++] = q;
+        static const char *const types[] = {"click", "mousedown", "keydown", "input", "change", "focus", "submit", "dblclick", "contextmenu", "scroll"};
+        JsEventInit init = {.key = "a", .code = "KeyA", .x = 5, .y = 7};
+        for (int i = 0; n && i < 12; i++) js_dispatch(js, all[rnd() % (unsigned)n], types[rnd() % 10], &init);
+        js_dispatch(js, NULL, "resize", NULL);
+        js_console_eval(js, "document.body ? document.body.innerHTML.length : -1");
+        js_console_eval(js, "[...document.querySelectorAll('input,button,a')].forEach(function (e) { e.click(); e.focus(); })");
+        if (rnd() % 8 == 0) js_console_eval(js, "while (true) {}");
+        js_tick(js, true);
+        js_outcome_clear(js);
+        page_layout(p, 700, 500);
     }
     page_find(p, "a");
     page_find_step(p, 1);
@@ -90,13 +143,23 @@ static void exercise(const char *data, size_t len) {
     }
     Node *input = dom_first_by_tag(d->root, TAG_INPUT);
     if (input) { control_set_value(input, "test"); control_click(p, input); d->focus = input; d->caret = 2; page_layout(p, 700, 500); }
+    js_page_free(js);
     page_free(p);
 }
 
 static void mutate(char *buf, size_t *len, size_t cap) {
     static const char *const bits[] = {"<table>", "</table>", "<td>", "<div style=\"float:left;margin:-5px auto\">", "</p>", "<span>", "<a href=x>",
         "<style>*{margin:1e9px}</style>", "<li>", "<select><option>", "<textarea>", "<!--", "-->", "&#x", "&amp", "<![CDATA[", "<pre>", "\n", "<br>",
-        "<img src=data:image/png;base64,AAAA width=99999 height=3>", "<input type=text name=q>", "<tr><td colspan=999 rowspan=999>", "{", "}", "@media (min-width:1px){", "<h1>"};
+        "<img src=data:image/png;base64,AAAA width=99999 height=3>",
+        "<script>document.body.innerHTML='<p>'+document.title+'<b>x</b>';</script>", "<script>var e=document.querySelector('*');if(e.parentNode)e.parentNode.removeChild(e);</script>",
+        "<script>for(var i=0;i<1e9;i++);</script>", "<script>document.documentElement.innerHTML='<body><table><tr><td>1';</script>",
+        "<script>fetch('x').then(function(r){return r.text()}).then(console.log);</script>",
+        "<script>setInterval(function(){document.body.appendChild(document.createElement('div'))},1);</script>",
+        "<script>history.pushState(0,'','/x');location.hash='a';localStorage.setItem('a',1);document.cookie='a=b';</script>",
+        "<script>document.querySelectorAll('*').forEach(function(n){n.style.color='red';n.className+=' z';n.dataset.a=1;n.getBoundingClientRect();});</script>",
+        "<script>var d=document.createElement('script');d.textContent='window.q=1';document.body.appendChild(d);</script>",
+        "<script>document.body.addEventListener('click',function(e){e.stopPropagation()});document.body.click();alert(1);</script>",
+        "<script>JSON.parse('{');</script>", "<script>x=>x</script>", "<script type=module>import 'x';</script>", "onclick=\"this.remove()\"", "<input type=text name=q>", "<tr><td colspan=999 rowspan=999>", "{", "}", "@media (min-width:1px){", "<h1>"};
     switch (rnd() % 5) {
     case 0: if (*len) *len = rnd() % *len; break; /* truncate */
     case 1: for (int i = 0; i < 8 && *len; i++) buf[rnd() % *len] = (char)rnd(); break;
@@ -115,6 +178,7 @@ static int fuzz(int argc, char **argv) {
     if (argc < 5) return 2;
     rng_state ^= (uint64_t)atoll(argv[2]) * 0x9e3779b97f4a7c15ull;
     int rounds = atoi(argv[3]), runs = 0;
+    js_set_time_budget(80); /* endless loops in mutated scripts must not stall the run */
     for (int a = 4; a < argc; a++) {
         size_t len;
         char *orig = slurp(argv[a], &len);

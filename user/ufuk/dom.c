@@ -96,6 +96,11 @@ void dom_remove_child(Node *parent, Node *child) {
 
 void dom_insert_before(Node *parent, Node *child, Node *ref) {
     if (!parent || !child || child == parent) return;
+    if (child->type == NODE_FRAGMENT) { /* a fragment gives its children, not itself */
+        if (ref && ref->parent != parent) ref = NULL;
+        while (child->first_child) dom_insert_before(parent, child->first_child, ref);
+        return;
+    }
     for (Node *p = parent; p; p = p->parent) if (p == child) return; /* would create a cycle */
     if (child->parent) dom_remove_child(child->parent, child);
     if (ref && ref->parent != parent) ref = NULL;
@@ -209,4 +214,90 @@ void dom_set_text_content(Node *n, const char *text) {
 
 void dom_mark_dirty(Node *n, unsigned flags) {
     if (n && n->doc) n->doc->dirty |= flags;
+}
+
+bool dom_is_void(int tag) {
+    switch (tag) {
+    case TAG_BASE: case TAG_BR: case TAG_COL: case TAG_EMBED: case TAG_HR: case TAG_IMG: case TAG_INPUT:
+    case TAG_LINK: case TAG_META: case TAG_PARAM: case TAG_SOURCE: case TAG_TRACK: case TAG_WBR: return true;
+    }
+    return false;
+}
+
+bool dom_contains(const Node *a, const Node *b) {
+    for (; b; b = b->parent) if (b == a) return true;
+    return false;
+}
+
+bool dom_is_connected(const Node *n) {
+    while (n->parent) n = n->parent;
+    return n->type == NODE_DOCUMENT;
+}
+
+Node *dom_clone(Node *n, bool deep) {
+    Document *d = n->doc;
+    Node *c = NULL;
+    switch (n->type) {
+    case NODE_ELEMENT:
+        c = dom_create_element(d, n->name);
+        if (!c) return NULL;
+        for (Attr *a = n->attrs; a; a = a->next) dom_set_attr(c, a->name, a->value);
+        break;
+    case NODE_TEXT: c = dom_create_text(d, n->text ? n->text : "", n->text ? strlen(n->text) : 0); break;
+    case NODE_COMMENT: c = dom_create_comment(d, n->text ? n->text : "", n->text ? strlen(n->text) : 0); break;
+    default: c = dom_create_element(d, "div"); c->type = NODE_FRAGMENT; break;
+    }
+    if (c && deep) for (Node *k = n->first_child; k; k = k->next) {
+        Node *kc = dom_clone(k, true);
+        if (kc) dom_append_child(c, kc);
+    }
+    return c;
+}
+
+static void escape_into(Buf *b, const char *s, bool attribute) {
+    for (; *s; s++) {
+        if (*s == '&') buf_str(b, "&amp;");
+        else if (*s == '"' && attribute) buf_str(b, "&quot;");
+        else if (*s == '<' && !attribute) buf_str(b, "&lt;");
+        else if (*s == '>' && !attribute) buf_str(b, "&gt;");
+        else if ((unsigned char)*s == 0xc2 && (unsigned char)s[1] == 0xa0) { buf_str(b, "&nbsp;"); s++; }
+        else buf_ch(b, *s);
+    }
+}
+
+static void serialize_node(const Node *n, Buf *b, int depth) {
+    if (depth > 400) return;
+    switch (n->type) {
+    case NODE_TEXT: {
+        bool raw = n->parent && n->parent->type == NODE_ELEMENT && (n->parent->tag == TAG_SCRIPT || n->parent->tag == TAG_STYLE);
+        if (raw) buf_str(b, n->text ? n->text : ""); else escape_into(b, n->text ? n->text : "", false);
+        break;
+    }
+    case NODE_COMMENT: buf_str(b, "<!--"); buf_str(b, n->text ? n->text : ""); buf_str(b, "-->"); break;
+    case NODE_ELEMENT:
+        buf_ch(b, '<');
+        buf_str(b, n->name);
+        for (const Attr *a = n->attrs; a; a = a->next) {
+            if (!strncmp(a->name, "data-pz-", 8)) continue; /* engine bookkeeping */
+            buf_ch(b, ' ');
+            buf_str(b, a->name);
+            buf_str(b, "=\"");
+            escape_into(b, a->value, true);
+            buf_ch(b, '"');
+        }
+        buf_ch(b, '>');
+        if (dom_is_void(n->tag)) break;
+        for (const Node *c = n->first_child; c; c = c->next) serialize_node(c, b, depth + 1);
+        buf_str(b, "</");
+        buf_str(b, n->name);
+        buf_ch(b, '>');
+        break;
+    default:
+        for (const Node *c = n->first_child; c; c = c->next) serialize_node(c, b, depth + 1);
+    }
+}
+
+void dom_serialize(const Node *n, Buf *out, bool outer) {
+    if (outer || n->type != NODE_ELEMENT) { serialize_node(n, out, 0); return; }
+    for (const Node *c = n->first_child; c; c = c->next) serialize_node(c, out, 0);
 }

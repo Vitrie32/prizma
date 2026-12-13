@@ -67,7 +67,9 @@ BEARSSL_LIB := $(USER_BUILD)/libbearssl.a
 ROOT_INPUTS := $(shell find user/root)
 
 # ---- Ufuk (Skyline) web browser: engine library in user/ufuk, window in user/bin/ufuk.c ----
-UFUK_OBJ := $(addprefix $(USER_BUILD)/ufuk/,$(addsuffix .o,dom html css layout paint page image webfont))
+UFUK_OBJ := $(addprefix $(USER_BUILD)/ufuk/,$(addsuffix .o,dom html css layout paint page image webfont js jsnative jsio))
+UFUK_QJS_FLAGS := -isystem user/third_party/quickjs -DCONFIG_VERSION='"$(shell cat user/third_party/quickjs/VERSION)"'
+$(USER_BUILD)/ufuk/js.o $(USER_BUILD)/ufuk/jsnative.o: private USER_CFLAGS += $(UFUK_QJS_FLAGS)
 UFUK_LIB := $(USER_BUILD)/libufuk.a
 USER_PROGRAMS += ufuk
 USER_BINS += $(USER_BUILD)/bin/ufuk
@@ -75,8 +77,8 @@ $(UFUK_LIB): $(UFUK_OBJ)
 	@echo "  AR   $@"
 	@rm -f $@
 	@$(AR) rcs $@ $^
-$(USER_BUILD)/bin/ufuk: private APP_LIBS := $(UFUK_LIB) $(GUI_LIB) $(GFX_LIB)
-$(USER_BUILD)/bin/ufuk: $(UFUK_LIB) $(GUI_LIB) $(GFX_LIB)
+$(USER_BUILD)/bin/ufuk: private APP_LIBS := $(UFUK_LIB) $(QJS_LIB) $(GUI_LIB) $(GFX_LIB)
+$(USER_BUILD)/bin/ufuk: $(UFUK_LIB) $(QJS_LIB) $(GUI_LIB) $(GFX_LIB)
 # The browser font atlas is a committed snapshot (like ui.pzf); `make webfont` regenerates it.
 .PHONY: webfont
 webfont:

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><title>JS: fetch</title>
+<style>body{margin:0 auto;max-width:640px;padding:16px 24px;font-size:18px} table{border-collapse:collapse} td,th{border:1px solid #d1d1d1;padding:6px 14px}</style></head><body>
+<h1>fetch ve XMLHttpRequest</h1>
+<p id="durum">Yükleniyor...</p>
+<div id="tablo"></div>
+<p id="xhr"></p>
+<script>
+fetch("js-veri.json").then(function (r) {
+  document.getElementById("durum").textContent = "fetch: durum " + r.status + ", ok=" + r.ok;
+  return r.json();
+}).then(function (veri) {
+  var html = "<h3>" + veri.baslik + "</h3><table><tr><th>Ad</th><th>Şehir</th></tr>";
+  veri.kisiler.forEach(function (k) { html += "<tr><td>" + k.ad + "</td><td>" + k.sehir + "</td></tr>"; });
+  document.getElementById("tablo").innerHTML = html + "</table>";
+}).catch(function (e) { document.getElementById("durum").textContent = "Hata: " + e; });
+var x = new XMLHttpRequest();
+x.open("GET", "js-veri.json");
+x.onreadystatechange = function () { if (x.readyState === 4) document.getElementById("xhr").textContent = "XHR: " + x.status + ", " + JSON.parse(x.responseText).kisiler.length + " kişi"; };
+x.send();
+fetch("yok-boyle-bir-dosya.json").then(function (r) { console.log("olmayan dosya:", r.status); }).catch(function (e) { console.log("olmayan dosya hatası:", String(e)); });
+</script></body></html>

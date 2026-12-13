@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><title>JS: iletişim kutuları</title>
+<style>body{margin:0 auto;max-width:640px;padding:16px 24px;font-size:18px} button{font-size:18px;padding:8px 20px;margin:4px}</style></head><body>
+<h1>alert, confirm, prompt</h1>
+<button id="b1">alert</button><button id="b2">confirm</button><button id="b3">prompt</button>
+<p id="sonuc">Bir düğmeye basın.</p>
+<script>
+document.getElementById("b1").onclick = function () { alert("Merhaba! Bu bir iletidir."); document.getElementById("sonuc").textContent = "alert kapandı"; };
+document.getElementById("b2").onclick = function () { document.getElementById("sonuc").textContent = "confirm: " + confirm("Devam edilsin mi?"); };
+document.getElementById("b3").onclick = function () { var a = prompt("Adınız nedir?", "Ufuk"); document.getElementById("sonuc").textContent = "prompt: " + (a === null ? "iptal" : a); };
+</script></body></html>

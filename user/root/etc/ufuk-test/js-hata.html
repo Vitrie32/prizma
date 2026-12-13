@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><title>JS: hatalar</title>
+<style>body{margin:0 auto;max-width:640px;padding:16px 24px;font-size:18px} pre{background:#f5f5f5;padding:8px}</style></head><body>
+<h1>Hatalar konsola yazılır</h1>
+<p>F12 ile geliştirici konsolunu açın. Sayfa hatalara rağmen çalışmaya devam eder.</p>
+<div id="s">Betikler sürüyor</div>
+<script>
+console.log("başlangıç", {a: 1, b: [2, 3]}, [1, "iki"], null, undefined);
+console.info("bilgi iletisi"); console.warn("uyarı iletisi"); console.error("hata iletisi");
+null.alan;
+</script>
+<script>
+document.getElementById("s").textContent = "İkinci betik çalıştı (ilk betik hata verdi)";
+function derin(n) { return n ? derin(n - 1) + 1 : 0; }
+try { derin(1e6); } catch (e) { console.log("yakalandı:", e.name); }
+Promise.reject(new Error("tutulmayan söz"));
+throw new TypeError("kasıtlı hata");
+</script>
+<script>console.log("üçüncü betik de çalıştı");</script>
+</body></html>

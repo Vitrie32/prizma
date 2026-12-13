@@ -16,7 +16,10 @@
 #define STBI_MALLOC(sz) malloc(sz)
 #define STBI_REALLOC(p, sz) realloc(p, sz)
 #define STBI_FREE(p) free(p)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-value"
 #include "third_party/stb_image.h"
+#pragma GCC diagnostic pop
 
 enum { MAX_PIXELS = 24 * 1000 * 1000, KEEP_WIDTH = 1600 };
 

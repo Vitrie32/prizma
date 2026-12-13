@@ -8,9 +8,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+struct Buf;
+
 /* ---------------------------------------------------------------- DOM */
 
-enum NodeType { NODE_DOCUMENT = 1, NODE_ELEMENT, NODE_TEXT, NODE_COMMENT };
+enum NodeType { NODE_DOCUMENT = 1, NODE_ELEMENT, NODE_TEXT, NODE_COMMENT, NODE_FRAGMENT };
 
 /* X(ENUM, name, flags) flags: V void element, H head-only metadata */
 #define TAG_LIST(X) \
@@ -75,6 +77,7 @@ struct Document {
     Node *focus;                /* focused form control, or NULL */
     int caret;                  /* byte offset of the caret inside the focused control's value */
     Node *all;                  /* every node ever created, newest first */
+    bool scripting;             /* a script runtime serves this page: <noscript> content stays hidden */
 };
 
 Document *doc_new(void);
@@ -95,9 +98,18 @@ char *dom_text_content(const Node *n);                          /* malloc'd */
 void dom_set_text_content(Node *n, const char *text);
 void dom_mark_dirty(Node *n, unsigned flags);                   /* DIRTY_STYLE | DIRTY_LAYOUT */
 int dom_tag_from_name(const char *name);
+bool dom_is_void(int tag);
+Node *dom_clone(Node *n, bool deep);                            /* the copy is detached */
+bool dom_contains(const Node *a, const Node *b);                /* b is a or inside a */
+bool dom_is_connected(const Node *n);                           /* reachable from the document root */
+/* Markup of a node (outer) or of its children (inner). */
+void dom_serialize(const Node *n, struct Buf *out, bool outer);
 static inline bool is_element(const Node *n, int tag) { return n && n->type == NODE_ELEMENT && n->tag == tag; }
 
 /* ---------------------------------------------------------------- HTML */
+
+/* Parses markup as the children of context (innerHTML); nodes are created in context's Document. */
+bool html_parse_fragment(Document *d, Node *context, const char *s, size_t len);
 
 /* Parses data (bytes in the declared or sniffed charset, converted to UTF-8) into a new Document. */
 Document *html_parse(const char *data, size_t len, const char *content_type, const char *base_url);
@@ -150,6 +162,12 @@ const Style *css_default_style(void);
 /* Finds @import urls in sheet text, in order (malloc'd strings, NULL terminated array). */
 char **css_imports(const char *css, size_t len);
 uint32_t css_parse_color(const char *s, size_t len, bool *ok);
+
+/* Selector lists for querySelector and matches(). */
+typedef struct SelectorList SelectorList;
+SelectorList *css_selectors_parse(const char *text);            /* NULL if the text is not a supported selector */
+bool css_selectors_match(const SelectorList *l, const Node *n);
+void css_selectors_free(SelectorList *l);
 
 /* ---------------------------------------------------------------- images */
 
@@ -242,6 +260,10 @@ int page_height(const Page *p);
 void page_paint(Page *p, Canvas c, Rect view, int scroll_y);
 /* Link or control under a page-space point, or NULL. If r is not NULL the region is stored there. */
 Node *page_hit(const Page *p, int x, int y, Rect *r);
+/* The deepest element whose box contains a page-space point (any element, not only links). */
+Node *page_element_at(const Page *p, int x, int y);
+/* Bounding box of an element in page space; false when it has no box (display:none, detached). */
+bool page_node_rect(const Page *p, const Node *n, Rect *r);
 /* The href of the link that contains n (resolved against the page URL), "" if none. */
 bool page_link_url(const Page *p, const Node *n, char *out, size_t size);
 /* Page-space y of an element (anchor targets); -1 if it has no box. */

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><title>JS: zamanlayıcılar</title>
+<style>
+body{margin:0 auto;max-width:640px;padding:16px 24px;font-size:18px}
+#cubuk{height:20px;background:#e1e1e1;border-radius:10px;overflow:hidden}
+#dolu{height:20px;width:0;background:#0f6cbd}
+.deger{font-size:32px;font-weight:bold}
+</style></head><body>
+<h1>Zamanlayıcılar</h1>
+<p>setInterval ile saat: <span class="deger" id="saat">-</span></p>
+<p>setTimeout ile gecikmeli ileti: <span id="gecikme">bekleniyor...</span></p>
+<p>requestAnimationFrame ile ilerleme:</p>
+<div id="cubuk"><div id="dolu"></div></div>
+<p id="kare"></p>
+<script>
+var say = 0;
+var id = setInterval(function () {
+  say++;
+  document.getElementById("saat").textContent = say + " sn";
+  if (say >= 3) { clearInterval(id); console.log("interval durdu"); }
+}, 100);
+setTimeout(function (a, b) { document.getElementById("gecikme").textContent = "geldi (" + a + b + ")"; }, 150, "arg", "ümanlar");
+var basla = null, kareler = 0;
+function kare(t) {
+  if (basla === null) basla = t;
+  kareler++;
+  var oran = Math.min(1, (t - basla) / 800);
+  document.getElementById("dolu").style.width = Math.round(oran * 100) + "%";
+  document.getElementById("kare").textContent = "%" + Math.round(oran * 100) + ", " + kareler + " kare";
+  if (oran < 1) requestAnimationFrame(kare); else console.log("animasyon bitti, kare:", kareler > 5);
+}
+requestAnimationFrame(kare);
+Promise.resolve().then(function () { console.log("mikro görev önce çalışır"); });
+setTimeout(function () { console.log("makro görev sonra"); }, 0);
+</script></body></html>

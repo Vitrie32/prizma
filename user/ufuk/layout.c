@@ -1349,3 +1349,45 @@ int page_node_y(const Page *p, const Node *n) {
     }
     return -1;
 }
+
+/* ---------------------------------------------------------------- hit testing for scripts */
+
+static Node *element_at(const Box *b, int x, int y) {
+    if (y < b->y || y >= b->ink_b) return NULL;
+    Node *best = NULL; /* the last child that matches is the topmost */
+    for (const Box *c = b->first; c; c = c->next) {
+        Node *r = element_at(c, x, y);
+        if (r) best = r;
+    }
+    if (best) return best;
+    if (!contains(BOX(b->x, b->y, b->w, b->h), x, y)) return NULL;
+    if (b->kind == BK_TEXT) return b->node && b->node->parent && b->node->parent->type == NODE_ELEMENT ? b->node->parent : NULL;
+    if (b->kind == BK_LINE) return NULL;
+    return b->node && b->node->type == NODE_ELEMENT ? b->node : NULL;
+}
+
+Node *page_element_at(const Page *p, int x, int y) {
+    return p->layout.root ? element_at(p->layout.root, x, y) : NULL;
+}
+
+static void union_rect(Rect *r, bool *any, int x, int y, int w, int h) {
+    if (!*any) { *r = BOX(x, y, w, h); *any = true; return; }
+    int x1 = max_i(r->x + r->w, x + w), y1 = max_i(r->y + r->h, y + h);
+    r->x = min_i(r->x, x); r->y = min_i(r->y, y);
+    r->w = x1 - r->x; r->h = y1 - r->y;
+}
+
+static void node_rect_in(const Box *b, const Node *n, Rect *r, bool *any, bool *own) {
+    if (b->node == n && b->kind != BK_LINE && b->kind != BK_TEXT) {
+        if (b->kind == BK_BLOCK || b->kind == BK_IMAGE || b->kind == BK_CONTROL) { if (!*own) { *any = false; *own = true; } }
+        union_rect(r, any, b->x, b->y, b->w, b->h);
+    } else if (b->kind == BK_TEXT && !*own && dom_contains(n, b->node)) union_rect(r, any, b->x, b->y, b->w, b->h);
+    for (const Box *c = b->first; c; c = c->next) node_rect_in(c, n, r, any, own);
+}
+
+bool page_node_rect(const Page *p, const Node *n, Rect *r) {
+    bool any = false, own = false;
+    *r = BOX(0, 0, 0, 0);
+    if (p->layout.root) node_rect_in(p->layout.root, n, r, &any, &own);
+    return any;
+}

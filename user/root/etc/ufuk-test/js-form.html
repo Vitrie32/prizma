@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><title>JS: form doğrulama</title>
+<style>
+body{margin:0 auto;max-width:560px;padding:16px 24px;font-size:18px}
+label{display:block;margin:12px 0 4px;font-weight:bold}
+.hata{color:#c50f1f;font-size:16px;min-height:20px}
+input.gecersiz{border:2px solid #c50f1f}
+</style></head><body>
+<h1>Kayıt formu</h1>
+<form id="kayit" action="js-form.html" method="get">
+<label for="ad">Ad (en az 3 harf)</label><input type="text" id="ad" name="ad"><div class="hata" id="ad-hata"></div>
+<label for="eposta">E-posta</label><input type="text" id="eposta" name="eposta"><div class="hata" id="eposta-hata"></div>
+<p><input type="checkbox" id="kosul" name="kosul"> <label for="kosul" style="display:inline">Koşulları kabul ediyorum</label></p>
+<button type="submit">Gönder</button>
+</form>
+<p id="sonuc"></p>
+<script>
+var form = document.getElementById("kayit");
+function hata(id, msg) { document.getElementById(id + "-hata").textContent = msg; document.getElementById(id).classList.toggle("gecersiz", !!msg); return !msg; }
+form.addEventListener("submit", function (e) {
+  var ok = hata("ad", form.ad.value.length >= 3 ? "" : "Ad en az 3 harf olmalı");
+  ok = hata("eposta", /^[^@\s]+@[^@\s]+\.[a-z]+$/i.test(form.eposta.value) ? "" : "Geçerli bir e-posta girin") && ok;
+  if (!document.getElementById("kosul").checked) { ok = false; document.getElementById("sonuc").textContent = "Koşulları kabul etmelisiniz."; }
+  if (!ok) { e.preventDefault(); console.warn("form geçersiz, gönderme durduruldu"); }
+});
+form.addEventListener("input", function (e) { if (e.target.id === "ad") hata("ad", ""); });
+</script></body></html>

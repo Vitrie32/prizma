@@ -51,7 +51,8 @@ typedef struct { uint8_t prop, important; const char *value; } Decl;
 
 /* ---------------------------------------------------------------- selectors */
 
-enum { PS_FIRST = 1, PS_LAST = 2, PS_ONLY = 4, PS_LINK = 8, PS_ROOT = 16, PS_EMPTY = 32, PS_NEVER = 64, PS_NTH = 128 };
+enum { PS_FIRST = 1, PS_LAST = 2, PS_ONLY = 4, PS_LINK = 8, PS_ROOT = 16, PS_EMPTY = 32, PS_NEVER = 64, PS_NTH = 128,
+       PS_CHECKED = 256, PS_DISABLED = 512, PS_ENABLED = 1024, PS_FOCUS = 2048 };
 enum { AT_EXISTS, AT_EQ, AT_INCLUDES, AT_PREFIX, AT_SUFFIX, AT_SUBSTR, AT_DASH };
 typedef struct { const char *name, *value; uint8_t op; } AttrSel;
 typedef struct Compound {
@@ -180,9 +181,12 @@ static const char *parse_compound(const char *s, const char *e, Arena *a, Compou
             else if (!strcmp(name, "link") || !strcmp(name, "any-link")) c->pseudo |= PS_LINK;
             else if (!strcmp(name, "root")) c->pseudo |= PS_ROOT;
             else if (!strcmp(name, "empty")) c->pseudo |= PS_EMPTY;
-            else if (!strcmp(name, "hover") || !strcmp(name, "active") || !strcmp(name, "focus") ||
-                     !strcmp(name, "visited") || !strcmp(name, "focus-within") || !strcmp(name, "target") ||
-                     !strcmp(name, "disabled")) c->pseudo |= PS_NEVER;
+            else if (!strcmp(name, "checked")) c->pseudo |= PS_CHECKED;
+            else if (!strcmp(name, "disabled")) c->pseudo |= PS_DISABLED;
+            else if (!strcmp(name, "enabled")) c->pseudo |= PS_ENABLED;
+            else if (!strcmp(name, "focus")) c->pseudo |= PS_FOCUS;
+            else if (!strcmp(name, "hover") || !strcmp(name, "active") || !strcmp(name, "visited") ||
+                     !strcmp(name, "focus-within") || !strcmp(name, "target")) c->pseudo |= PS_NEVER;
             else if (!strcmp(name, "not") || !strcmp(name, "nth-child")) {
                 if (s >= e || *s != '(') { *ok = false; return s; }
                 const char *close = s;
@@ -307,6 +311,10 @@ static bool match_compound(const Compound *c, const Node *n) {
         if ((c->pseudo & (PS_FIRST | PS_ONLY)) && prev_element(n)) return false;
         if ((c->pseudo & (PS_LAST | PS_ONLY)) && next_element(n)) return false;
         if ((c->pseudo & PS_EMPTY) && n->first_child) return false;
+        if ((c->pseudo & PS_CHECKED) && !dom_get_attr(n, "checked") && !dom_get_attr(n, "selected")) return false;
+        if ((c->pseudo & PS_DISABLED) && !dom_get_attr(n, "disabled")) return false;
+        if ((c->pseudo & PS_ENABLED) && (dom_get_attr(n, "disabled") || control_kind(n) == CT_NONE)) return false;
+        if ((c->pseudo & PS_FOCUS) && n->doc->focus != n) return false;
         if (c->pseudo & PS_NTH) {
             int idx = 1;
             for (const Node *p = prev_element(n); p; p = prev_element(p)) idx++;
@@ -327,6 +335,49 @@ static bool match_from(const Selector *s, int i, const Node *n) {
     case '~': for (Node *p = prev_element(n); p; p = prev_element(p)) if (match_from(s, i - 1, p)) return true; return false;
     default: for (Node *p = parent_element(n); p; p = parent_element(p)) if (match_from(s, i - 1, p)) return true; return false;
     }
+}
+
+/* ---------------------------------------------------------------- selector lists (querySelector) */
+
+struct SelectorList { Selector *sels; int n; Arena arena; };
+
+SelectorList *css_selectors_parse(const char *text) {
+    SelectorList *l = calloc(1, sizeof(*l));
+    if (!l) return NULL;
+    const char *e = text + strlen(text), *q = text;
+    int cap = 0;
+    while (q <= e) {
+        const char *part = q;
+        int paren = 0;
+        while (q < e && (*q != ',' || paren)) {
+            if (*q == '(' || *q == '[') paren++;
+            if (*q == ')' || *q == ']') paren--;
+            q++;
+        }
+        if (l->n == cap) {
+            cap = cap ? cap * 2 : 4;
+            Selector *s = realloc(l->sels, sizeof(Selector) * (size_t)cap);
+            if (!s) { css_selectors_free(l); return NULL; }
+            l->sels = s;
+        }
+        if (!parse_selector(&l->arena, part, q, &l->sels[l->n])) { css_selectors_free(l); return NULL; }
+        l->n++;
+        q++;
+    }
+    return l;
+}
+
+bool css_selectors_match(const SelectorList *l, const Node *n) {
+    if (n->type != NODE_ELEMENT) return false;
+    for (int i = 0; i < l->n; i++) if (match_from(&l->sels[i], l->sels[i].n - 1, n)) return true;
+    return false;
+}
+
+void css_selectors_free(SelectorList *l) {
+    if (!l) return;
+    arena_free(&l->arena);
+    free(l->sels);
+    free(l);
 }
 
 /* ---------------------------------------------------------------- sheet parsing */
@@ -1243,6 +1294,7 @@ static void compute_style(Node *c, const Style *par, Sheet **sheets, int nsheets
     free(pres.data);
     arena_free(&tmp_arena);
     finish_style(st, par);
+    if (c->tag == TAG_NOSCRIPT && c->doc->scripting) st->display = DSP_NONE;
 }
 
 static void resolve_node(Node *n, const Style *par, Sheet **sheets, int nsheets, int vw) {

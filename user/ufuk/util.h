@@ -61,7 +61,7 @@ static inline int uf_put_utf8(char *out, uint32_t cp) {
 }
 
 /* Growable byte buffer. */
-typedef struct { char *data; size_t len, cap; } Buf;
+typedef struct Buf { char *data; size_t len, cap; } Buf;
 static inline bool buf_reserve(Buf *b, size_t extra) {
     if (b->len + extra + 1 <= b->cap) return true;
     size_t cap = b->cap ? b->cap : 256;

@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><title>JS: depolama</title>
+<style>body{margin:0 auto;max-width:640px;padding:16px 24px;font-size:18px} #ziyaret{font-size:48px;font-weight:bold;color:#107c10}</style></head><body>
+<h1>localStorage ve sessionStorage</h1>
+<p>Bu sayfa bu adreste <span id="ziyaret">?</span> kez açıldı (localStorage, diske yazılır).</p>
+<p>Bu oturumda: <b id="oturum">?</b> kez (sessionStorage).</p>
+<p>Çerez: <code id="cerez"></code></p>
+<button onclick="localStorage.clear(); sessionStorage.clear(); location.reload()">Hepsini sil ve yenile</button>
+<script>
+var n = (parseInt(localStorage.getItem("ziyaret")) || 0) + 1;
+localStorage.setItem("ziyaret", n);
+sessionStorage.setItem("oturum", (parseInt(sessionStorage.getItem("oturum")) || 0) + 1);
+document.cookie = "tema=acik; path=/";
+document.cookie = "dil=tr";
+document.getElementById("ziyaret").textContent = n;
+document.getElementById("oturum").textContent = sessionStorage.getItem("oturum");
+document.getElementById("cerez").textContent = document.cookie;
+console.log("anahtar sayısı:", localStorage.length, localStorage.key(0));
+</script></body></html>

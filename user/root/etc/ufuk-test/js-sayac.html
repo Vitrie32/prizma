@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><title>JS: sayaç</title>
+<style>
+body{margin:0 auto;max-width:640px;padding:16px 24px;font-size:18px}
+button{font-size:18px;padding:8px 20px;margin-right:8px}
+#sayi{font-size:64px;font-weight:bold;color:#0f6cbd;margin:16px 0}
+.not{color:#424242}
+</style></head><body>
+<h1>Sayaç</h1>
+<p class="not">Düğmelere basınca sayı değişir; olaylar betikten bağlanmıştır.</p>
+<div id="sayi">0</div>
+<button id="artir">Artır</button><button id="azalt">Azalt</button><button id="sifirla" onclick="sifirla()">Sıfırla</button>
+<p id="durum" class="not">Henüz tıklanmadı.</p>
+<script>
+var n = 0, tiklama = 0;
+var sayi = document.getElementById("sayi"), durum = document.getElementById("durum");
+function goster() { sayi.textContent = n; sayi.style.color = n < 0 ? "#c50f1f" : "#0f6cbd"; }
+function sifirla() { n = 0; goster(); durum.textContent = "Sıfırlandı (HTML onclick özniteliği)."; }
+document.getElementById("artir").addEventListener("click", function () { n++; tiklama++; goster(); durum.textContent = tiklama + " kez tıklandı."; });
+document.getElementById("azalt").addEventListener("click", function () { n--; tiklama++; goster(); durum.textContent = tiklama + " kez tıklandı."; });
+console.log("sayaç hazır");
+</script></body></html>

@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><title>JS: sonsuz döngü</title>
+<style>body{margin:0 auto;max-width:640px;padding:16px 24px;font-size:18px}</style></head><body>
+<h1>Sonsuz döngü</h1>
+<p id="p">Aşağıdaki betik sonsuza kadar döner; tarayıcı 3 saniye sonra durdurur ve sayfa çalışmaya devam eder.</p>
+<script>
+document.getElementById("p").textContent = "Betik başladı...";
+while (true) { }
+</script>
+<p>Bu paragraf betikten sonra gelir ve görünmelidir.</p>
+<script>console.log("ikinci betik çalıştı")</script>
+</body></html>
