@@ -45,9 +45,13 @@ tools/psf2c.py      Converts a PSF console font into the C glyph table
 
 ## Roadmap
 
-- v0.2: ACPI (MADT), Local APIC and IOAPIC, HPET; SMP bring-up
-- v0.3: Processes, scheduler, user mode, system calls
-- v0.4: VFS, initrd, ELF loader, first userspace program
+The end goal is a graphical desktop OS: windows, a taskbar, apps, mouse and keyboard.
+
+- v0.2: Graphics layer (double-buffered framebuffer, shapes, scalable text), PS/2 mouse, LAPIC timer, kernel threads and a scheduler
+- v0.3: User mode, system calls, processes; VFS with an initrd and an ELF loader
+- v0.4: Window server and compositor in user space, first desktop shell (taskbar, windows, cursor)
+- v0.5: Apps: terminal, file manager, settings; a small C library for them
+- Later: storage (AHCI/NVMe) and file systems, USB input, networking, SMP
 
 ## License
 
