@@ -113,6 +113,10 @@ static void schedule(void) {
     syscall_set_kernel_stack(next->kstack_top);
     vmm_switch(next->proc ? next->proc->space : vmm_kernel_space());
     /* User code may use SSE; the kernel is built without it, so only thread switches need this. */
+    if (prev->gs_base != next->gs_base) {   /* the kernel never uses GS, so swap it lazily */
+        uint64_t v = next->gs_base;
+        __asm__ volatile("wrmsr" :: "c"(0xC0000101), "a"((uint32_t)v), "d"((uint32_t)(v >> 32)));
+    }
     __asm__ volatile("fxsave (%0)" :: "r"(prev->fpu) : "memory");
     __asm__ volatile("fxrstor (%0)" :: "r"(next->fpu) : "memory");
     switch_context(&prev->rsp, next->rsp);

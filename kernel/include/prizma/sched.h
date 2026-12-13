@@ -21,6 +21,7 @@ struct thread {
     struct thread *next_all;    /* circular list of every thread */
     struct thread *next_wait;   /* wait queue link */
     uint8_t *fpu;               /* 512-byte FXSAVE area, 16-byte aligned */
+    uint64_t gs_base;           /* user GS base (Windows programs keep their TEB there) */
 };
 
 struct waitqueue { struct thread *head; };

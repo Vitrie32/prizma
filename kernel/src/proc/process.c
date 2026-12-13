@@ -76,6 +76,16 @@ int process_spawn_fds(const char *path, const char *const *argv, struct process 
     struct vnode *node = vfs_lookup(path);
     if (!node) return -PRIZMA_ENOENT;
     if (node->type != PRIZMA_TYPE_FILE) return -PRIZMA_EISDIR;
+    char magic[2] = { 0, 0 };
+    if (vfs_read(node, 0, magic, 2) == 2 && magic[0] == 'M' && magic[1] == 'Z' && strcmp(path, WINEXE_PATH)) {
+        /* A Windows program: run the PE loader with the .exe as its first argument. */
+        const char *wargv[MAX_ARGS + 1] = { "winexe", path };
+        size_t n = 2;
+        for (size_t i = 1; argv && argv[0] && argv[i] && n < MAX_ARGS; i++) wargv[n++] = argv[i];
+        wargv[n] = NULL;
+        if (!vfs_lookup(WINEXE_PATH)) return -PRIZMA_ENOEXEC;
+        return process_spawn_fds(WINEXE_PATH, wargv, parent, fds);
+    }
 
     struct process *p = kzalloc(sizeof(*p));
     if (!p) return -PRIZMA_ENOMEM;

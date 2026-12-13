@@ -64,7 +64,12 @@
                            large read-only data (fonts, scripts) costs memory once. Sistem: files only. */
 #define SYS_DISPLAY_MODE 43 /* display_mode(uint32_t w, uint32_t h, struct prizma_fb_info *out) -> 0; display owner
                            only: switches the resolution and remaps the framebuffer (out describes it). */
-#define SYS_COUNT   44
+#define SYS_SET_GSBASE 44 /* set_gsbase(uint64_t base) -> 0; per thread. Windows programs reach their thread
+                           block (TEB) through GS, so the PE loader points GS at the TEB it builds. */
+#define SYS_COUNT   45
+
+/* A file that starts with "MZ" (a Windows .exe) is started through Sistem:/Programlar/winexe, which
+ * receives the .exe path as argv[1] followed by the original arguments. */
 
 #define PRIZMA_O_READ   1
 #define PRIZMA_O_WRITE  2

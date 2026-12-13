@@ -571,6 +571,12 @@ void syscall_dispatch(struct syscall_frame *f) {
         if (!r) r = copy_to_user((void *)f->rdx, &info, sizeof(info));
         break;
     }
+    case SYS_SET_GSBASE:
+        if (f->rdi >= USER_TOP) { r = -PRIZMA_EINVAL; break; }
+        thread_current()->gs_base = f->rdi;
+        __asm__ volatile("wrmsr" :: "c"(0xC0000101), "a"((uint32_t)f->rdi), "d"((uint32_t)(f->rdi >> 32)));
+        r = 0;
+        break;
     case SYS_MAP_FILE: r = sys_map_file(p, f->rdi, f->rsi); break;
     case SYS_SOCKET:   r = sys_socket(p, f->rdi); break;
     case SYS_CONNECT:  r = sys_connect(p, (int64_t)f->rdi, f->rsi, f->rdx, f->r10); break;

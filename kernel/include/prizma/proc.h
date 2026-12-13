@@ -14,6 +14,7 @@
 #define MAX_FDS 16
 #define MAX_ARGS 32
 #define MAX_SHM 64
+#define WINEXE_PATH "/Sistem/Programlar/winexe"
 #define SHM_USER_BASE   0x0000500000000000UL
 #define FB_USER_BASE    0x0000600000000000UL
 
