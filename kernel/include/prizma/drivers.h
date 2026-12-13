@@ -1,0 +1,42 @@
+#pragma once
+#include <prizma/types.h>
+
+/* serial.c: COM1, 115200 8N1 */
+void serial_init(void);
+void serial_putc(char c);
+bool serial_received(void);
+char serial_getc(void);
+
+/* console.c: framebuffer text console with a small ANSI subset (colors, clear) */
+void console_init(void);
+bool console_ready(void);
+void console_putc(char c);
+void console_clear(void);
+void console_get_size(uint32_t *cols, uint32_t *rows);
+
+/* pic.c: legacy 8259 PICs remapped to vectors 32..47 */
+#define IRQ_BASE 32
+void pic_init(void);
+void pic_unmask(uint8_t irq);
+void pic_mask(uint8_t irq);
+void pic_eoi(uint8_t irq);
+
+/* pit.c: system timer */
+#define TIMER_HZ 100
+void pit_init(void);
+uint64_t timer_ticks(void);
+uint64_t timer_uptime_ms(void);
+void timer_sleep_ms(uint64_t ms);
+
+/* keyboard.c: PS/2 keyboard, scancode set 1 */
+void keyboard_init(void);
+/* Returns the next key as ASCII, or -1 if none is pending. Non-blocking. */
+int keyboard_getc(void);
+
+/* Blocking read of one character from the keyboard or the serial port. */
+char input_getc(void);
+
+/* power.c */
+NORETURN void power_reboot(void);
+NORETURN void power_off(void);
+void qemu_debug_exit(uint8_t code);
