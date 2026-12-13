@@ -8,9 +8,9 @@
 #include <prizma/mm.h>
 #include <prizma/vfs.h>
 
+#include <prizma/file.h>
+
 void enter_user_mode(uint64_t rip, uint64_t rsp); /* proc/syscall.S */
-void file_close(struct file *f);                   /* syscall.c */
-struct file *file_console(void);
 
 static struct process *processes;
 static int next_pid = 1;
@@ -69,6 +69,10 @@ static int setup_stack(struct process *p, const char *const *argv) {
 }
 
 int process_spawn(const char *path, const char *const *argv, struct process *parent) {
+    return process_spawn_fds(path, argv, parent, NULL);
+}
+
+int process_spawn_fds(const char *path, const char *const *argv, struct process *parent, struct file *const fds[3]) {
     struct vnode *node = vfs_lookup(path);
     if (!node) return -PRIZMA_ENOENT;
     if (node->type != PRIZMA_TYPE_FILE) return -PRIZMA_EISDIR;
@@ -98,7 +102,7 @@ int process_spawn(const char *path, const char *const *argv, struct process *par
     uint64_t f = irq_save();
     p->pid = next_pid++;
     p->parent = parent;
-    p->fds[0] = p->fds[1] = p->fds[2] = file_console();
+    for (int i = 0; i < 3; i++) p->fds[i] = file_ref(fds && fds[i] ? fds[i] : file_console());
     p->next = processes;
     processes = p;
     irq_restore(f);
@@ -132,7 +136,10 @@ void process_exit(int code) {
     for (int i = 0; i < MAX_FDS; i++)
         if (p->fds[i]) { file_close(p->fds[i]); p->fds[i] = NULL; }
 
+    shm_release_all(p);
+    display_release(p);
     cli();
+    ipc_release(p);
     /* Leave the dying address space before freeing it; we keep running on the kernel stack. */
     vmm_switch(vmm_kernel_space());
     vmm_space_destroy(p->space);
@@ -158,6 +165,7 @@ int process_waitpid(int pid, int *status) {
     struct process *self = process_current();
     uint64_t f = irq_save();
     for (;;) {
+        if (self->killed) { irq_restore(f); return -PRIZMA_ECHILD; }
         bool any = false;
         for (struct process *c = processes; c; c = c->next) {
             if (c->parent != self || (pid != -1 && c->pid != pid)) continue;
@@ -220,4 +228,27 @@ void process_fault(uint64_t vector, const char *name, uint64_t rip, uint64_t add
     else
         kprintf("\x1b[91m%s[%d]: %s (rip 0x%lx), killed\x1b[0m\n", p->name, p->pid, name, rip);
     process_exit(128 + (int)vector);
+}
+
+struct process *process_find(int pid) {
+    for (struct process *p = processes; p; p = p->next)
+        if (p->pid == pid) return p;
+    return NULL;
+}
+
+int process_kill(int pid) {
+    if (pid == 1) return -PRIZMA_EPERM;
+    uint64_t f = irq_save();
+    struct process *p = process_find(pid);
+    if (!p || p->state != PROC_ALIVE) { irq_restore(f); return -PRIZMA_ESRCH; }
+    if (p == process_current()) { irq_restore(f); process_exit(137); }
+    p->killed = true;
+    if (p->thread) thread_interrupt(p->thread);
+    irq_restore(f);
+    return 0;
+}
+
+void process_check_killed(void) {
+    struct process *p = process_current();
+    if (p && p->killed) process_exit(137);
 }

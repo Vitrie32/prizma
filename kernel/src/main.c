@@ -75,7 +75,8 @@ void kmain(void) {
     kprintf("\x1b[96m%s\x1b[0m %s \"%s\"\n\n", PRIZMA_NAME, PRIZMA_VERSION, PRIZMA_CODENAME);
 
     gdt_init();
-    LOG_OK("GDT and TSS loaded");
+    fpu_init();
+    LOG_OK("GDT and TSS loaded, FPU/SSE enabled");
     idt_init();
     LOG_OK("IDT loaded, 32 exception handlers");
     pmm_init();
@@ -91,8 +92,9 @@ void kmain(void) {
     pic_init();
     pit_init();
     keyboard_init();
+    mouse_init();
     serial_enable_irq();
-    LOG_OK("Scheduler, system calls, PIT %d Hz, PS/2 keyboard, serial input", TIMER_HZ);
+    LOG_OK("Scheduler, system calls, PIT %d Hz, PS/2 keyboard and mouse, serial input", TIMER_HZ);
 
     thread_create("main", kernel_main, NULL, NULL);
     sti();

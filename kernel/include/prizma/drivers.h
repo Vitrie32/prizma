@@ -36,6 +36,21 @@ int keyboard_getc(void);
 bool keyboard_set_layout(const char *name);
 const char *keyboard_layout(void);
 
+/* Routes a key to the display owner as an event, or its text to the console input (display.c). */
+void input_key_event(uint32_t keycode, bool pressed, uint32_t modifiers, const char *text);
+/* Routes mouse motion to the display owner (display.c). */
+void input_mouse_event(int32_t dx, int32_t dy, uint32_t buttons, int32_t wheel);
+
+/* mouse.c: PS/2 mouse on IRQ12 (IntelliMouse wheel when available) */
+void mouse_init(void);
+
+/* rtc.c: CMOS real-time clock */
+struct prizma_time;
+void rtc_read(struct prizma_time *out);
+
+/* console.c: the display server takes the framebuffer over; the console then writes to serial only */
+void console_set_enabled(bool enabled);
+
 /* Queues typed text (UTF-8) from an input driver and wakes readers. */
 void input_push(const char *s);
 /* Blocking read of one byte of typed text from the keyboard or the serial port. */

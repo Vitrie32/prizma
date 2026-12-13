@@ -20,6 +20,7 @@ struct thread {
     struct process *proc;       /* NULL for kernel threads */
     struct thread *next_all;    /* circular list of every thread */
     struct thread *next_wait;   /* wait queue link */
+    uint8_t *fpu;               /* 512-byte FXSAVE area, 16-byte aligned */
 };
 
 struct waitqueue { struct thread *head; };
@@ -41,3 +42,10 @@ void sched_preempt_point(void);
 /* Call with interrupts disabled; returns with them disabled. Re-check the condition after waking. */
 void waitqueue_sleep(struct waitqueue *wq);
 void waitqueue_wake_all(struct waitqueue *wq);
+/* Like waitqueue_sleep but gives up after ms milliseconds. Returns false on timeout. */
+void thread_interrupt(struct thread *t);
+bool waitqueue_sleep_timeout(struct waitqueue *wq, uint64_t ms);
+
+/* fpu.c */
+void fpu_init(void);
+void fpu_init_state(uint8_t *area);

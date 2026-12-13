@@ -80,7 +80,14 @@ void console_init(void) {
     console_clear();
 }
 
-bool console_ready(void) { return con.ready; }
+static bool enabled = true;
+
+bool console_ready(void) { return con.ready && enabled; }
+
+void console_set_enabled(bool on) {
+    enabled = on;
+    if (on) console_clear();
+}
 
 void console_get_size(uint32_t *cols, uint32_t *rows) {
     *cols = con.cols;
@@ -88,7 +95,7 @@ void console_get_size(uint32_t *cols, uint32_t *rows) {
 }
 
 void console_clear(void) {
-    if (!con.ready) return;
+    if (!console_ready()) return;
     fill_rows(0, con.rows + 1);
     con.cx = con.cy = 0;
 }
@@ -112,7 +119,7 @@ static void draw_cursor(bool on) {
 }
 
 void console_putc(char c) {
-    if (!con.ready) return;
+    if (!console_ready()) return;
 
     if (con.esc_state == 1) {
         if (c == '[') { con.esc_state = 2; con.esc_count = 0; memset(con.esc_params, 0, sizeof(con.esc_params)); }

@@ -94,6 +94,7 @@ void interrupt_dispatch(struct interrupt_frame *f) {
         if (handlers[v]) handlers[v](f);
         pic_eoi(irq);
         sched_preempt_point();
+        if (f->cs & 3) process_check_killed();
         return;
     }
     if (handlers[v]) { handlers[v](f); return; }

@@ -7,6 +7,7 @@
 #include <prizma/mm.h>
 #include <prizma/version.h>
 #include <prizma/vfs.h>
+#include <prizma/file.h>
 
 struct syscall_frame {
     uint64_t rax, r9, r8, r10, rdx, rsi, rdi, rip, rflags, rsp;
@@ -41,18 +42,6 @@ void syscall_set_kernel_stack(uint64_t top) { cpu_kernel_rsp = top; }
 
 /* ---- open files ---- */
 
-enum file_kind { FILE_CONSOLE, FILE_VNODE };
-struct file {
-    enum file_kind kind;
-    struct vnode *node;
-    uint64_t offset;
-};
-
-static struct file console = { .kind = FILE_CONSOLE };
-
-struct file *file_console(void) { return &console; }
-void file_close(struct file *f) { if (f != &console) kfree(f); }
-
 static struct file *get_file(struct process *p, int64_t fd) {
     return fd >= 0 && fd < MAX_FDS ? p->fds[fd] : NULL;
 }
@@ -69,12 +58,19 @@ static int64_t copy_path(char *dst, uint64_t user_path) {
 static int64_t sys_write(struct process *p, int64_t fd, uint64_t buf, uint64_t len) {
     struct file *f = get_file(p, fd);
     if (!f) return -PRIZMA_EBADF;
-    if (f->kind != FILE_CONSOLE) return -PRIZMA_EBADF; /* read-only file system */
+    if (f->kind != FILE_CONSOLE && f->kind != FILE_PIPE_WRITE) return -PRIZMA_EBADF; /* read-only file system */
     if (!user_range_ok(buf, len, false)) return -PRIZMA_EFAULT;
     char chunk[256];
     for (uint64_t done = 0; done < len;) {
         uint64_t n = len - done < sizeof(chunk) ? len - done : sizeof(chunk);
         if (copy_from_user(chunk, (const void *)(buf + done), n)) return -PRIZMA_EFAULT;
+        if (f->kind == FILE_PIPE_WRITE) {
+            int64_t w = pipe_write(f->pipe, chunk, n);
+            if (w < 0) return done ? (int64_t)done : w;
+            done += (uint64_t)w;
+            if ((uint64_t)w < n) return (int64_t)done; /* interrupted by kill */
+            continue;
+        }
         uint64_t fl = irq_save();
         for (uint64_t i = 0; i < n; i++) kputc(chunk[i]);
         irq_restore(fl);
@@ -89,7 +85,11 @@ static int64_t sys_read(struct process *p, int64_t fd, uint64_t buf, uint64_t le
     if (!user_range_ok(buf, len, true)) return -PRIZMA_EFAULT;
     char chunk[512];
     if (len > sizeof(chunk)) len = sizeof(chunk);
-    int64_t n = f->kind == FILE_CONSOLE ? tty_read(chunk, len) : vfs_read(f->node, f->offset, chunk, len);
+    int64_t n;
+    if (f->kind == FILE_CONSOLE) n = tty_read(chunk, len);
+    else if (f->kind == FILE_PIPE_READ) n = pipe_read(f->pipe, chunk, len);
+    else if (f->kind == FILE_VNODE) n = vfs_read(f->node, f->offset, chunk, len);
+    else return -PRIZMA_EBADF;
     if (n <= 0) return n;
     if (copy_to_user((void *)buf, chunk, n)) return -PRIZMA_EFAULT;
     if (f->kind == FILE_VNODE) f->offset += n;
@@ -123,7 +123,17 @@ static int64_t sys_close(struct process *p, int64_t fd) {
     return 0;
 }
 
-static int64_t sys_spawn(struct process *p, uint64_t user_path, uint64_t user_argv) {
+static int64_t sys_spawn(struct process *p, uint64_t user_path, uint64_t user_argv, uint64_t user_fds) {
+    struct file *fds[3] = { NULL, NULL, NULL };
+    if (user_fds) {
+        int nums[3];
+        if (copy_from_user(nums, (const void *)user_fds, sizeof(nums))) return -PRIZMA_EFAULT;
+        for (int i = 0; i < 3; i++) {
+            if (nums[i] == -1) continue;
+            fds[i] = get_file(p, nums[i]);
+            if (!fds[i]) return -PRIZMA_EBADF;
+        }
+    }
     char path[PRIZMA_PATH_MAX];
     int64_t err = copy_path(path, user_path);
     if (err < 0) return err;
@@ -144,7 +154,7 @@ static int64_t sys_spawn(struct process *p, uint64_t user_path, uint64_t user_ar
     }
     if (result == 0) {
         if (argc == 0) argv[0] = path;
-        result = process_spawn(path, (const char *const *)argv, p);
+        result = process_spawn_fds(path, (const char *const *)argv, p, fds);
     }
     kfree(strings);
     return result;
@@ -229,6 +239,90 @@ static int64_t sys_proclist(uint64_t user_out, uint64_t max) {
     return r < 0 ? r : (int64_t)n;
 }
 
+static int64_t sys_fb_map(struct process *p, uint64_t user_out) {
+    if (!user_range_ok(user_out, sizeof(struct prizma_fb_info), true)) return -PRIZMA_EFAULT;
+    struct prizma_fb_info info;
+    int64_t r = display_map(p, &info);
+    if (r < 0) return r;
+    return copy_to_user((void *)user_out, &info, sizeof(info));
+}
+
+static int64_t copy_name(char *dst, uint64_t user_name) {
+    int64_t n = strncpy_from_user(dst, (const char *)user_name, 32);
+    if (n < 0) return n;
+    return n == 0 ? -PRIZMA_EINVAL : n;
+}
+
+static int64_t sys_register(struct process *p, uint64_t user_name) {
+    char name[32];
+    int64_t n = copy_name(name, user_name);
+    if (n < 0) return n;
+    uint64_t f = irq_save();
+    int r = ipc_register(p, name);
+    irq_restore(f);
+    return r;
+}
+
+static int64_t sys_lookup(uint64_t user_name) {
+    char name[32];
+    int64_t n = copy_name(name, user_name);
+    if (n < 0) return n;
+    uint64_t f = irq_save();
+    int r = ipc_lookup(name);
+    irq_restore(f);
+    return r;
+}
+
+static int64_t sys_send(struct process *p, int64_t pid, uint64_t user_msg, uint64_t len) {
+    if (len > PRIZMA_MSG_MAX) return -PRIZMA_EINVAL;
+    void *buf = kmalloc(len + 1);
+    if (!buf) return -PRIZMA_ENOMEM;
+    int64_t r = copy_from_user(buf, (const void *)user_msg, len);
+    if (r == 0) r = ipc_send((int)pid, (uint32_t)p->pid, buf, (uint32_t)len);
+    kfree(buf);
+    return r;
+}
+
+static int64_t sys_recv(uint64_t user_out, int64_t timeout_ms) {
+    if (!user_range_ok(user_out, sizeof(struct prizma_msg), true)) return -PRIZMA_EFAULT;
+    uint32_t sender, len;
+    void *m = ipc_receive(timeout_ms, &sender, &len);
+    if (!m) return -PRIZMA_ETIMEDOUT;
+    struct prizma_msg *out = (struct prizma_msg *)user_out;
+    int64_t r = copy_to_user(&out->sender, &sender, 4);
+    if (!r) r = copy_to_user(&out->len, &len, 4);
+    if (!r) r = copy_to_user(out->data, ipc_message_data(m), len);
+    kfree(m);
+    return r;
+}
+
+static int64_t sys_pipe(struct process *p, uint64_t user_fds) {
+    if (!user_range_ok(user_fds, 2 * sizeof(int), true)) return -PRIZMA_EFAULT;
+    int fds[2] = { -1, -1 };
+    for (int fd = 0, n = 0; fd < MAX_FDS && n < 2; fd++) if (!p->fds[fd]) fds[n++] = fd;
+    if (fds[1] < 0) return -PRIZMA_EMFILE;
+    struct file *r, *w;
+    int err = pipe_create(&r, &w);
+    if (err) return err;
+    p->fds[fds[0]] = r;
+    p->fds[fds[1]] = w;
+    return copy_to_user((void *)user_fds, fds, sizeof(fds));
+}
+
+static int64_t sys_time(uint64_t user_out) {
+    struct prizma_time t;
+    rtc_read(&t);
+    return copy_to_user((void *)user_out, &t, sizeof(t));
+}
+
+static int64_t sys_set_layout(uint64_t user_name) {
+    if (!user_name) return 0;
+    char name[8];
+    int64_t n = strncpy_from_user(name, (const char *)user_name, sizeof(name));
+    if (n < 0) return n;
+    return keyboard_set_layout(name) ? 0 : -PRIZMA_EINVAL;
+}
+
 void syscall_dispatch(struct syscall_frame *f);
 void syscall_dispatch(struct syscall_frame *f) {
     struct process *p = process_current();
@@ -241,7 +335,8 @@ void syscall_dispatch(struct syscall_frame *f) {
     case SYS_OPEN:     r = sys_open(p, f->rdi); break;
     case SYS_CLOSE:    r = sys_close(p, (int64_t)f->rdi); break;
     case SYS_GETPID:   r = p->pid; break;
-    case SYS_SPAWN:    r = sys_spawn(p, f->rdi, f->rsi); break;
+    case SYS_SPAWN:    r = sys_spawn(p, f->rdi, f->rsi, 0); break;
+    case SYS_SPAWN_FDS: r = sys_spawn(p, f->rdi, f->rsi, f->rdx); break;
     case SYS_WAITPID:  r = sys_waitpid((int64_t)(int32_t)f->rdi, f->rsi); break;
     case SYS_SLEEP:    thread_sleep_ms(f->rdi); r = 0; break;
     case SYS_YIELD:    thread_yield(); r = 0; break;
@@ -251,8 +346,21 @@ void syscall_dispatch(struct syscall_frame *f) {
     case SYS_UPTIME:   r = (int64_t)timer_uptime_ms(); break;
     case SYS_SYSINFO:  r = sys_sysinfo(f->rdi); break;
     case SYS_PROCLIST: r = sys_proclist(f->rdi, f->rsi); break;
+    case SYS_FB_MAP:   r = sys_fb_map(p, f->rdi); break;
+    case SYS_SHM_CREATE: r = shm_create(p, f->rdi); break;
+    case SYS_SHM_MAP:  r = shm_map(p, (int)f->rdi); break;
+    case SYS_SHM_UNMAP: r = shm_unmap(p, (int)f->rdi); break;
+    case SYS_REGISTER: r = sys_register(p, f->rdi); break;
+    case SYS_LOOKUP:   r = sys_lookup(f->rdi); break;
+    case SYS_SEND:     r = sys_send(p, (int64_t)(int32_t)f->rdi, f->rsi, f->rdx); break;
+    case SYS_RECV:     r = sys_recv(f->rdi, (int64_t)f->rsi); break;
+    case SYS_PIPE:     r = sys_pipe(p, f->rdi); break;
+    case SYS_KILL:     r = process_kill((int)f->rdi); break;
+    case SYS_TIME:     r = sys_time(f->rdi); break;
+    case SYS_SET_LAYOUT: r = sys_set_layout(f->rdi); break;
     default:           r = -PRIZMA_ENOSYS; break;
     }
+    process_check_killed();
     cli();
     f->rax = (uint64_t)r;
 }

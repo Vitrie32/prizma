@@ -15,6 +15,7 @@ void sched_thread_started(void);
 extern char kernel_stack_top[]; /* arch/entry.S */
 
 static struct thread boot_thread;
+static uint8_t boot_fpu[512] __attribute__((aligned(16)));
 static struct thread *current, *idle;
 static uint32_t next_tid = 1;
 static uint64_t slice_left = TIMESLICE_TICKS;
@@ -25,7 +26,8 @@ struct thread *thread_current(void) { return current; }
 
 void sched_init(void) {
     boot_thread = (struct thread){ .kstack_top = (uint64_t)kernel_stack_top, .tid = 0,
-                                   .state = THREAD_RUNNING, .name = "idle" };
+                                   .state = THREAD_RUNNING, .name = "idle", .fpu = boot_fpu };
+    fpu_init_state(boot_fpu);
     boot_thread.next_all = &boot_thread;
     current = idle = &boot_thread;
     running = true;
@@ -40,7 +42,9 @@ struct thread *thread_create(const char *name, void (*fn)(void *), void *arg, st
     struct thread *t = kzalloc(sizeof(*t));
     if (!t) return NULL;
     t->kstack = kmalloc(KSTACK_SIZE);
-    if (!t->kstack) { kfree(t); return NULL; }
+    t->fpu = kmalloc(512);
+    if (!t->kstack || !t->fpu) { kfree(t->kstack); kfree(t->fpu); kfree(t); return NULL; }
+    fpu_init_state(t->fpu);
     t->kstack_top = (uint64_t)t->kstack + KSTACK_SIZE;
     strncpy(t->name, name, sizeof(t->name) - 1);
     t->proc = proc;
@@ -71,6 +75,7 @@ static void reap_dead(void) {
             prev->next_all = t->next_all;
             struct process *p = t->proc;
             kfree(t->kstack);
+            kfree(t->fpu);
             kfree(t);
             if (p) {
                 p->thread = NULL;
@@ -106,6 +111,9 @@ static void schedule(void) {
     tss_set_rsp0(next->kstack_top);
     syscall_set_kernel_stack(next->kstack_top);
     vmm_switch(next->proc ? next->proc->space : vmm_kernel_space());
+    /* User code may use SSE; the kernel is built without it, so only thread switches need this. */
+    __asm__ volatile("fxsave (%0)" :: "r"(prev->fpu) : "memory");
+    __asm__ volatile("fxrstor (%0)" :: "r"(next->fpu) : "memory");
     switch_context(&prev->rsp, next->rsp);
     reap_dead();
 }
@@ -123,9 +131,13 @@ void thread_yield(void) {
 
 void thread_sleep_ms(uint64_t ms) {
     uint64_t f = irq_save();
-    current->wake_tick = timer_ticks() + DIV_ROUND_UP(ms * TIMER_HZ, 1000);
-    current->state = THREAD_SLEEPING;
-    schedule();
+    uint64_t until = timer_ticks() + DIV_ROUND_UP(ms * TIMER_HZ, 1000);
+    while (timer_ticks() < until) {
+        current->wake_tick = until;
+        current->state = THREAD_SLEEPING;
+        schedule();
+        if (current->proc && current->proc->killed) break;
+    }
     irq_restore(f);
 }
 
@@ -150,17 +162,44 @@ void sched_preempt_point(void) {
     if (running && need_resched) schedule();
 }
 
+static void waitqueue_remove(struct waitqueue *wq, struct thread *t);
+
 void waitqueue_sleep(struct waitqueue *wq) {
     current->state = THREAD_BLOCKED;
     current->next_wait = wq->head;
     wq->head = current;
     schedule();
+    waitqueue_remove(wq, current); /* thread_interrupt() wakes without unlinking */
 }
 
 void waitqueue_wake_all(struct waitqueue *wq) {
     uint64_t f = irq_save();
     for (struct thread *t = wq->head; t; t = t->next_wait)
-        if (t->state == THREAD_BLOCKED) { t->state = THREAD_READY; need_resched = true; }
+        if (t->state == THREAD_BLOCKED || t->state == THREAD_SLEEPING) { t->state = THREAD_READY; need_resched = true; }
     wq->head = NULL;
+    irq_restore(f);
+}
+
+static void waitqueue_remove(struct waitqueue *wq, struct thread *t) {
+    for (struct thread **pp = &wq->head; *pp; pp = &(*pp)->next_wait)
+        if (*pp == t) { *pp = t->next_wait; return; }
+}
+
+bool waitqueue_sleep_timeout(struct waitqueue *wq, uint64_t ms) {
+    uint64_t until = timer_ticks() + DIV_ROUND_UP(ms * TIMER_HZ, 1000);
+    current->wake_tick = until;
+    current->state = THREAD_SLEEPING;
+    current->next_wait = wq->head;
+    wq->head = current;
+    schedule();
+    /* Woken by the timer: we are still linked into the queue, so unlink before sleeping elsewhere. */
+    waitqueue_remove(wq, current);
+    return timer_ticks() < until;
+}
+
+/* Wakes a single thread whatever it waits for (used by kill). Its wait loop re-checks and bails out. */
+void thread_interrupt(struct thread *t) {
+    uint64_t f = irq_save();
+    if (t->state == THREAD_BLOCKED || t->state == THREAD_SLEEPING) { t->state = THREAD_READY; need_resched = true; }
     irq_restore(f);
 }

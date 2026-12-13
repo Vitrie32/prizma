@@ -3,6 +3,8 @@
 #include <prizma/io.h>
 #include <prizma/lib.h>
 #include <prizma/sched.h>
+#include <prizma/abi.h>
+#include <prizma/proc.h>
 #include <stdatomic.h>
 
 #define PS2_STATUS 0x64
@@ -54,7 +56,7 @@ static const struct layout layout_tr = { "tr", {
 static const struct layout *const layouts[] = { &layout_tr, &layout_us };
 static const struct layout *layout = &layout_tr;
 
-static bool left_shift, right_shift, left_ctrl, right_ctrl, altgr, caps, caps_down, extended;
+static bool left_shift, right_shift, left_ctrl, right_ctrl, left_alt, altgr, caps, caps_down, extended;
 static unsigned pause_remaining;
 static uint8_t buf[256];
 static _Atomic unsigned head, tail;
@@ -72,56 +74,60 @@ void input_push(const char *s) {
     waitqueue_wake_all(&input_waiters);
 }
 
-#define enqueue input_push
+static uint32_t modifiers(void) {
+    return ((left_shift || right_shift) ? PRIZMA_MOD_SHIFT : 0) | ((left_ctrl || right_ctrl) ? PRIZMA_MOD_CTRL : 0) |
+           (left_alt ? PRIZMA_MOD_ALT : 0) | (altgr ? PRIZMA_MOD_ALTGR : 0);
+}
+
+/* Text a key produces in the current layout and modifier state, or NULL. */
+static const char *key_text(uint32_t keycode) {
+    if (keycode == 0x11C) return "\n"; /* keypad Enter */
+    if (keycode == 0x135) return "/";   /* keypad / */
+    if (keycode >= 0x80) return NULL;
+    const struct key *k = &layout->keys[keycode];
+    if (!k->plain) return NULL;
+    if (altgr) return k->altgr;
+    if (left_ctrl || right_ctrl) {
+        /* Ctrl+letter -> control code, using the US letter on that key so shortcuts stay put. */
+        static char ctrl[2];
+        const char *us = layout_us.keys[keycode].plain;
+        if (!us || us[0] < 'a' || us[0] > 'z' || us[1]) return NULL;
+        ctrl[0] = (char)(us[0] - 'a' + 1);
+        return ctrl;
+    }
+    if (left_alt) return NULL;
+    bool shifted = left_shift || right_shift;
+    if (k->letter) shifted ^= caps;
+    return shifted ? k->shift : k->plain;
+}
 
 static void keyboard_irq(struct interrupt_frame *frame) {
     UNUSED(frame);
-    if (!(inb(PS2_STATUS) & 1)) return;
+    uint8_t status = inb(PS2_STATUS);
+    if (!(status & 1) || (status & 0x20)) return; /* nothing, or a mouse byte (IRQ12 takes it) */
     uint8_t code = inb(PS2_DATA);
     if (pause_remaining) { pause_remaining--; return; }
     if (code == 0xE1) { pause_remaining = 5; return; } /* Pause sends a fake Ctrl sequence */
     if (code == 0xE0) { extended = true; return; }
 
     bool down = !(code & 0x80);
-    code &= 0x7F;
-    if (extended) {
-        extended = false;
-        if (code == 0x1D) right_ctrl = down;
-        else if (code == 0x38) altgr = down;          /* right Alt */
-        else if (down && code == 0x1C) enqueue("\n"); /* keypad Enter */
-        else if (down && code == 0x35) enqueue("/");  /* keypad / */
-        return;
-    }
+    uint32_t keycode = (code & 0x7F) | (extended ? 0x100 : 0);
+    extended = false;
 
-    switch (code) {
-    case 0x2A: left_shift = down; return;
-    case 0x36: right_shift = down; return;
-    case 0x1D: left_ctrl = down; return;
+    switch (keycode) {
+    case 0x2A: left_shift = down; break;
+    case 0x36: right_shift = down; break;
+    case 0x1D: left_ctrl = down; break;
+    case 0x11D: right_ctrl = down; break;
+    case 0x38: left_alt = down; break;
+    case 0x138: altgr = down; break;
     case 0x3A:
         if (down && !caps_down) caps = !caps;
         caps_down = down;
-        return;
+        break;
     }
-    if (!down) return;
-    const struct key *k = &layout->keys[code];
-    if (!k->plain) return;
-
-    if (altgr) {
-        if (k->altgr) enqueue(k->altgr);
-        return;
-    }
-    if (left_ctrl || right_ctrl) {
-        /* Ctrl+letter -> control code, using the US letter on that key so shortcuts stay put. */
-        const char *us = layout_us.keys[code].plain;
-        if (us && us[0] >= 'a' && us[0] <= 'z' && !us[1]) {
-            char ctrl[2] = { (char)(us[0] - 'a' + 1), 0 };
-            enqueue(ctrl);
-        }
-        return;
-    }
-    bool shifted = left_shift || right_shift;
-    if (k->letter) shifted ^= caps;
-    enqueue(shifted ? k->shift : k->plain);
+    const char *text = down ? key_text(keycode) : NULL;
+    input_key_event(keycode, down, modifiers(), text);
 }
 
 void keyboard_init(void) {
@@ -150,6 +156,8 @@ char input_getc(void) {
     for (;;) {
         int c = keyboard_getc();
         if (c >= 0) return (char)c;
+        struct process *p = process_current();
+        if (p && p->killed) return 0x03; /* end the read so the syscall exit path can kill it */
         uint64_t f = irq_save();
         /* Re-check with interrupts off so a key arriving now cannot be missed. */
         if (atomic_load(&head) == atomic_load(&tail)) waitqueue_sleep(&input_waiters);
