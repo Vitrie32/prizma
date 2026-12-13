@@ -28,10 +28,12 @@ uint64_t timer_ticks(void);
 uint64_t timer_uptime_ms(void);
 void timer_sleep_ms(uint64_t ms);
 
-/* keyboard.c: PS/2 keyboard, scancode set 1 */
+/* keyboard.c: PS/2 keyboard, scancode set 1, Turkish Q (default) or US layout */
 void keyboard_init(void);
-/* Returns the next key as ASCII, or -1 if none is pending. Non-blocking. */
+/* Returns the next byte of typed text (UTF-8), or -1 if none is pending. Non-blocking. */
 int keyboard_getc(void);
+bool keyboard_set_layout(const char *name);
+const char *keyboard_layout(void);
 
 /* Blocking read of one character from the keyboard or the serial port. */
 char input_getc(void);

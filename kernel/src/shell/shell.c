@@ -161,6 +161,14 @@ static void cmd_fault(char **args) {
     (void)*(volatile uint8_t *)0xdead0000UL;
 }
 
+static void cmd_layout(char **args) {
+    if (args[0] && !keyboard_set_layout(args[0])) {
+        kprintf("layout: unknown layout '%s' (available: tr, us)\n", args[0]);
+        return;
+    }
+    kprintf("Keyboard layout: %s\n", keyboard_layout());
+}
+
 static void cmd_reboot(char **args) {
     UNUSED(args);
     power_reboot();
@@ -185,6 +193,7 @@ static const struct {
     { "memmap",   "List boot memory regions", cmd_memmap },
     { "sleep",    "<ms>  Wait for the given milliseconds", cmd_sleep },
     { "peek",     "<hex address>  Read 16 bytes of virtual memory", cmd_peek },
+    { "layout",   "[tr|us]  Show or change the keyboard layout", cmd_layout },
     { "ticks",    "Show the PIT tick count", cmd_ticks },
     { "panic",    "Trigger a kernel panic", cmd_panic },
     { "fault",    "Trigger a page fault", cmd_fault },
@@ -236,7 +245,11 @@ void shell_run(void) {
             kputs(PROMPT);
             break;
         case '\b':
-            if (len) { len--; kputs("\b \b"); }
+            if (!len) break;
+            /* Remove one whole UTF-8 character: its continuation bytes, then the lead byte. */
+            while (len && ((uint8_t)line[len - 1] & 0xC0) == 0x80) len--;
+            if (len) len--;
+            kputs("\b \b");
             break;
         case 0x03:
             kputs("^C\n" PROMPT);
@@ -247,7 +260,7 @@ void shell_run(void) {
             for (size_t i = 0; i < len; i++) kputc(line[i]);
             break;
         default:
-            if (c >= ' ' && c <= '~' && len < MAX_LINE) {
+            if ((c >= ' ' && c <= '~' && len < MAX_LINE) || ((uint8_t)c >= 0x80 && len + 4 <= MAX_LINE)) {
                 line[len++] = c;
                 kputc(c);
             }

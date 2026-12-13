@@ -22,6 +22,8 @@ static struct {
     int esc_state;         /* 0 none, 1 got ESC, 2 in CSI */
     int esc_params[8];
     int esc_count;
+    uint32_t utf8_cp;      /* code point being decoded */
+    int utf8_left;         /* continuation bytes still expected */
     bool ready;
 } con;
 
@@ -29,9 +31,19 @@ static inline void put_pixel(uint64_t x, uint64_t y, uint32_t rgb) {
     *(volatile uint32_t *)(con.fb + y * con.pitch + x * 4) = rgb;
 }
 
-static void draw_glyph(uint32_t col, uint32_t row, char c) {
+const uint8_t *font_glyph(uint32_t cp) {
+    size_t lo = 0, hi = FONT_GLYPHS;
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        if (font_codepoints[mid] == cp) return font_glyphs[mid];
+        if (font_codepoints[mid] < cp) lo = mid + 1; else hi = mid;
+    }
+    return cp == '?' ? font_glyphs[0] : font_glyph('?');
+}
+
+static void draw_glyph(uint32_t col, uint32_t row, uint32_t cp) {
     uint64_t x0 = (uint64_t)col * FONT_WIDTH, y0 = (uint64_t)row * FONT_HEIGHT;
-    const uint8_t *g = (c >= FONT_FIRST && c < FONT_FIRST + FONT_GLYPHS) ? font_glyphs[c - FONT_FIRST] : font_glyphs['?' - FONT_FIRST];
+    const uint8_t *g = font_glyph(cp);
     for (int y = 0; y < FONT_HEIGHT; y++) {
         uint32_t *line = (uint32_t *)(con.fb + (y0 + y) * con.pitch) + x0;
         for (int x = 0; x < FONT_WIDTH; x++)
@@ -128,8 +140,27 @@ void console_putc(char c) {
         return;
     }
 
+    /* UTF-8: collect multi-byte sequences into one code point, one cell wide. */
+    uint8_t b = (uint8_t)c;
+    uint32_t cp = b;
+    if (con.utf8_left) {
+        if ((b & 0xC0) == 0x80) {
+            con.utf8_cp = (con.utf8_cp << 6) | (b & 0x3F);
+            if (--con.utf8_left) return;
+            cp = con.utf8_cp;
+        } else {
+            con.utf8_left = 0; /* malformed: drop the partial sequence, handle this byte normally */
+        }
+    }
+    if (cp == b && b >= 0x80) {
+        if ((b & 0xE0) == 0xC0) { con.utf8_cp = b & 0x1F; con.utf8_left = 1; return; }
+        if ((b & 0xF0) == 0xE0) { con.utf8_cp = b & 0x0F; con.utf8_left = 2; return; }
+        if ((b & 0xF8) == 0xF0) { con.utf8_cp = b & 0x07; con.utf8_left = 3; return; }
+        cp = '?';
+    }
+
     draw_cursor(false);
-    switch (c) {
+    switch (cp) {
     case '\x1b': con.esc_state = 1; break;
     case '\n': con.cx = 0; con.cy++; break;
     case '\r': con.cx = 0; break;
@@ -141,7 +172,7 @@ void console_putc(char c) {
     default:
         if (con.cx >= con.cols) { con.cx = 0; con.cy++; }
         if (con.cy >= con.rows) scroll();
-        draw_glyph(con.cx, con.cy, c);
+        draw_glyph(con.cx, con.cy, cp);
         con.cx++;
         break;
     }

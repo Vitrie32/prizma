@@ -1,31 +1,71 @@
 #include <prizma/arch.h>
 #include <prizma/drivers.h>
 #include <prizma/io.h>
+#include <prizma/lib.h>
 #include <stdatomic.h>
 
 #define PS2_STATUS 0x64
 #define PS2_DATA   0x60
 
-static const char keymap[128][3] = {
-    [0x02] = "1!", "2@", "3#", "4$", "5%", "6^", "7&", "8*", "9(", "0)", "-_", "=+",
-    [0x0e] = "\b\b", "\t\t", "qQ", "wW", "eE", "rR", "tT", "yY", "uU", "iI", "oO", "pP",
-    [0x1a] = "[{", "]}", "\n\n",
-    [0x1e] = "aA", "sS", "dD", "fF", "gG", "hH", "jJ", "kK", "lL", ";:", "'\"", "`~",
-    [0x2b] = "\\|", "zZ", "xX", "cC", "vV", "bB", "nN", "mM", ",<", ".>", "/?",
-    [0x37] = "**", [0x39] = "  ",
-};
+/* One key: text for plain, Shift and AltGr (UTF-8), and whether Caps Lock affects it.
+ * Indexed by scancode set 1 make code. QEMU sends scancodes by physical key position,
+ * so the layout here must match the layout printed on the user's keyboard. */
+struct key { const char *plain, *shift, *altgr; bool letter; };
+#define L(p, s) { p, s, NULL, true }
+#define K(p, s) { p, s, NULL, false }
+#define KA(p, s, a) { p, s, a, false }
+#define LA(p, s, a) { p, s, a, true }
 
-static bool left_shift, right_shift, left_ctrl, right_ctrl, caps, caps_down, extended;
+struct layout { const char *name; struct key keys[128]; };
+
+static const struct layout layout_us = { "us", {
+    [0x02] = K("1", "!"), K("2", "@"), K("3", "#"), K("4", "$"), K("5", "%"), K("6", "^"),
+             K("7", "&"), K("8", "*"), K("9", "("), K("0", ")"), K("-", "_"), K("=", "+"),
+    [0x0E] = K("\b", "\b"), K("\t", "\t"),
+    [0x10] = L("q", "Q"), L("w", "W"), L("e", "E"), L("r", "R"), L("t", "T"), L("y", "Y"),
+             L("u", "U"), L("i", "I"), L("o", "O"), L("p", "P"), K("[", "{"), K("]", "}"), K("\n", "\n"),
+    [0x1E] = L("a", "A"), L("s", "S"), L("d", "D"), L("f", "F"), L("g", "G"), L("h", "H"),
+             L("j", "J"), L("k", "K"), L("l", "L"), K(";", ":"), K("'", "\""), K("`", "~"),
+    [0x2B] = K("\\", "|"), L("z", "Z"), L("x", "X"), L("c", "C"), L("v", "V"), L("b", "B"),
+             L("n", "N"), L("m", "M"), K(",", "<"), K(".", ">"), K("/", "?"),
+    [0x37] = K("*", "*"), [0x39] = K(" ", " "), [0x56] = K("\\", "|"),
+}};
+
+/* Turkish Q, the standard layout on Turkish keyboards. */
+static const struct layout layout_tr = { "tr", {
+    [0x29] = KA("\"", "é", "<"),
+    [0x02] = KA("1", "!", ">"), KA("2", "'", "£"), KA("3", "^", "#"), KA("4", "+", "$"),
+             KA("5", "%", "½"), K("6", "&"), KA("7", "/", "{"), KA("8", "(", "["),
+             KA("9", ")", "]"), KA("0", "=", "}"), KA("*", "?", "\\"), KA("-", "_", "|"),
+    [0x0E] = K("\b", "\b"), K("\t", "\t"),
+    [0x10] = LA("q", "Q", "@"), L("w", "W"), LA("e", "E", "€"), L("r", "R"), L("t", "T"),
+             L("y", "Y"), L("u", "U"), L("ı", "I"), L("o", "O"), L("p", "P"),
+             LA("ğ", "Ğ", "¨"), LA("ü", "Ü", "~"), K("\n", "\n"),
+    [0x1E] = LA("a", "A", "æ"), LA("s", "S", "ß"), L("d", "D"), L("f", "F"), L("g", "G"),
+             L("h", "H"), L("j", "J"), L("k", "K"), L("l", "L"), LA("ş", "Ş", "´"),
+             L("i", "İ"),
+    [0x2B] = KA(",", ";", "`"),
+    [0x2C] = L("z", "Z"), L("x", "X"), L("c", "C"), L("v", "V"), L("b", "B"), L("n", "N"),
+             L("m", "M"), L("ö", "Ö"), L("ç", "Ç"), K(".", ":"),
+    [0x37] = K("*", "*"), [0x39] = K(" ", " "), [0x56] = KA("<", ">", "|"),
+}};
+
+static const struct layout *const layouts[] = { &layout_tr, &layout_us };
+static const struct layout *layout = &layout_tr;
+
+static bool left_shift, right_shift, left_ctrl, right_ctrl, altgr, caps, caps_down, extended;
 static unsigned pause_remaining;
-static uint8_t keys[256];
+static uint8_t buf[256];
 static _Atomic unsigned head, tail;
 
-static void enqueue(char c) {
+/* Single producer (IRQ) / single consumer ring. A multi-byte character is queued whole or not at all. */
+static void enqueue(const char *s) {
+    size_t n = strlen(s);
     unsigned write = atomic_load_explicit(&head, memory_order_relaxed);
     unsigned read = atomic_load_explicit(&tail, memory_order_acquire);
-    if (write - read == ARRAY_SIZE(keys)) return;
-    keys[write % ARRAY_SIZE(keys)] = c;
-    atomic_store_explicit(&head, write + 1, memory_order_release);
+    if (ARRAY_SIZE(buf) - (write - read) < n) return;
+    for (size_t i = 0; i < n; i++) buf[(write + i) % ARRAY_SIZE(buf)] = (uint8_t)s[i];
+    atomic_store_explicit(&head, write + n, memory_order_release);
 }
 
 static void keyboard_irq(struct interrupt_frame *frame) {
@@ -33,36 +73,49 @@ static void keyboard_irq(struct interrupt_frame *frame) {
     if (!(inb(PS2_STATUS) & 1)) return;
     uint8_t code = inb(PS2_DATA);
     if (pause_remaining) { pause_remaining--; return; }
-    if (code == 0xe1) { pause_remaining = 5; return; } /* Pause contains fake Ctrl codes. */
-    if (code == 0xe0) { extended = true; return; }
+    if (code == 0xE1) { pause_remaining = 5; return; } /* Pause sends a fake Ctrl sequence */
+    if (code == 0xE0) { extended = true; return; }
 
     bool down = !(code & 0x80);
-    code &= 0x7f;
+    code &= 0x7F;
     if (extended) {
         extended = false;
-        if (code == 0x1d) right_ctrl = down;
-        if (down && code == 0x1c) enqueue('\n'); /* keypad Enter */
-        if (down && code == 0x35) enqueue('/');
+        if (code == 0x1D) right_ctrl = down;
+        else if (code == 0x38) altgr = down;          /* right Alt */
+        else if (down && code == 0x1C) enqueue("\n"); /* keypad Enter */
+        else if (down && code == 0x35) enqueue("/");  /* keypad / */
         return;
     }
 
     switch (code) {
-    case 0x2a: left_shift = down; return;
+    case 0x2A: left_shift = down; return;
     case 0x36: right_shift = down; return;
-    case 0x1d: left_ctrl = down; return;
-    case 0x3a:
+    case 0x1D: left_ctrl = down; return;
+    case 0x3A:
         if (down && !caps_down) caps = !caps;
         caps_down = down;
         return;
     }
-    char base = keymap[code][0];
-    if (!down || !base) return;
-    bool shifted = left_shift || right_shift;
-    if (base >= 'a' && base <= 'z') {
-        if (left_ctrl || right_ctrl) { enqueue(base - 'a' + 1); return; }
-        shifted ^= caps;
+    if (!down) return;
+    const struct key *k = &layout->keys[code];
+    if (!k->plain) return;
+
+    if (altgr) {
+        if (k->altgr) enqueue(k->altgr);
+        return;
     }
-    enqueue(keymap[code][shifted]);
+    if (left_ctrl || right_ctrl) {
+        /* Ctrl+letter -> control code, using the US letter on that key so shortcuts stay put. */
+        const char *us = layout_us.keys[code].plain;
+        if (us && us[0] >= 'a' && us[0] <= 'z' && !us[1]) {
+            char ctrl[2] = { (char)(us[0] - 'a' + 1), 0 };
+            enqueue(ctrl);
+        }
+        return;
+    }
+    bool shifted = left_shift || right_shift;
+    if (k->letter) shifted ^= caps;
+    enqueue(shifted ? k->shift : k->plain);
 }
 
 void keyboard_init(void) {
@@ -70,10 +123,19 @@ void keyboard_init(void) {
     irq_register(1, keyboard_irq);
 }
 
+bool keyboard_set_layout(const char *name) {
+    for (size_t i = 0; i < ARRAY_SIZE(layouts); i++) {
+        if (strcmp(layouts[i]->name, name) == 0) { layout = layouts[i]; return true; }
+    }
+    return false;
+}
+
+const char *keyboard_layout(void) { return layout->name; }
+
 int keyboard_getc(void) {
     unsigned read = atomic_load_explicit(&tail, memory_order_relaxed);
     if (read == atomic_load_explicit(&head, memory_order_acquire)) return -1;
-    int c = keys[read % ARRAY_SIZE(keys)];
+    int c = buf[read % ARRAY_SIZE(buf)];
     atomic_store_explicit(&tail, read + 1, memory_order_release);
     return c;
 }
@@ -85,9 +147,9 @@ char input_getc(void) {
         if (serial_received()) {
             char byte = serial_getc();
             if (byte == '\r') return '\n';
-            if (byte == 0x7f) return '\b';
+            if (byte == 0x7F) return '\b';
             return byte;
         }
-        hlt(); /* The PIT bounds the wait if input arrives just before hlt. */
+        hlt(); /* The PIT wakes us at least every 10 ms, so a key that lands just before hlt is not lost. */
     }
 }
