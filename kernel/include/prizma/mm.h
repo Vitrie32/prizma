@@ -7,6 +7,12 @@ uint64_t pmm_alloc(void);              /* one zeroed 4 KiB frame, 0 on failure *
 uint64_t pmm_alloc_contig(size_t pages);
 void pmm_free(uint64_t phys);
 void pmm_free_contig(uint64_t phys, size_t pages);
+void pmm_ref(uint64_t phys);           /* one more owner; pmm_free drops one */
+
+/* pagecache.c: read-only pages of immutable (initrd) files, shared by every process that maps
+ * them. Returns a frame holding file page `index` with a reference for the caller, or 0. */
+struct vnode;
+uint64_t pagecache_get(struct vnode *node, uint64_t index);
 size_t pmm_total_pages(void);
 size_t pmm_free_pages(void);
 

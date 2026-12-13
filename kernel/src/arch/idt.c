@@ -102,6 +102,7 @@ void interrupt_dispatch(struct interrupt_frame *f) {
         return;
     }
     if (handlers[v]) { handlers[v](f); return; }
+    if (v == 14 && (f->cs & 3) && !(f->error_code & 1) && process_fault_in(read_cr2())) return;
     if (v < 32 && (f->cs & 3)) process_fault(v, exception_names[v], f->rip, read_cr2());
     if (v < 32) exception_panic(f);
     kprintf("unexpected interrupt vector %lu\n", v);

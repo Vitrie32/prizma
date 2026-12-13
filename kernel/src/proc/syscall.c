@@ -322,19 +322,9 @@ static int64_t sys_sbrk(struct process *p, int64_t incr) {
     uint64_t new_brk = old + incr;
     if ((incr > 0 && new_brk < old) || new_brk < p->brk_start || new_brk - p->brk_start > USER_HEAP_MAX)
         return -PRIZMA_ENOMEM;
+    /* Growing only moves the break: pages are allocated when first touched (process_fault_in).
+     * Shrinking gives back whatever was allocated above the new end. */
     uint64_t old_top = ALIGN_UP(old, PAGE_SIZE), new_top = ALIGN_UP(new_brk, PAGE_SIZE);
-    for (uint64_t page = old_top; page < new_top; page += PAGE_SIZE) {
-        uint64_t frame = pmm_alloc();
-        if (!frame || !vmm_map_in(p->space, page, frame, VMM_USER | VMM_WRITE | VMM_NX)) {
-            if (frame) pmm_free(frame);
-            for (uint64_t undo = old_top; undo < page; undo += PAGE_SIZE) {
-                pmm_free(vmm_unmap_in(p->space, undo));
-                p->user_pages--;
-            }
-            return -PRIZMA_ENOMEM;
-        }
-        p->user_pages++;
-    }
     for (uint64_t page = new_top; page < old_top; page += PAGE_SIZE) {
         uint64_t frame = vmm_unmap_in(p->space, page);
         if (frame) { pmm_free(frame); p->user_pages--; }
@@ -534,6 +524,31 @@ static int64_t sys_poll(struct process *p, uint64_t user_fds, uint64_t count, in
     }
 }
 
+static int64_t sys_map_file(struct process *p, uint64_t user_path, uint64_t user_size) {
+    char path[PRIZMA_PATH_MAX];
+    int64_t err = copy_path(path, user_path);
+    if (err < 0) return err;
+    if (user_size && !user_range_ok(user_size, 8, true)) return -PRIZMA_EFAULT;
+    struct vnode *node = vfs_lookup(path);
+    if (!node) return -PRIZMA_ENOENT;
+    if (node->type != PRIZMA_TYPE_FILE) return -PRIZMA_EISDIR;
+    if (!node->data) return -PRIZMA_EPERM;   /* only immutable system files can be shared safely */
+    if (!p->mapf_next) p->mapf_next = MAPF_USER_BASE;
+    uint64_t addr = p->mapf_next, pages = DIV_ROUND_UP(node->size, PAGE_SIZE);
+    for (uint64_t i = 0; i < pages; i++) {
+        uint64_t frame = pagecache_get(node, i);
+        if (!frame || !vmm_map_in(p->space, addr + i * PAGE_SIZE, frame, VMM_USER | VMM_NX)) {
+            if (frame) pmm_free(frame);
+            for (uint64_t j = 0; j < i; j++) pmm_free(vmm_unmap_in(p->space, addr + j * PAGE_SIZE));
+            return -PRIZMA_ENOMEM;
+        }
+    }
+    p->mapf_next += (pages + 1) * PAGE_SIZE;
+    uint64_t size = node->size;
+    if (user_size && copy_to_user((void *)user_size, &size, 8)) return -PRIZMA_EFAULT;
+    return (int64_t)addr;
+}
+
 void syscall_dispatch(struct syscall_frame *f);
 void syscall_dispatch(struct syscall_frame *f) {
     struct process *p = process_current();
@@ -544,6 +559,7 @@ void syscall_dispatch(struct syscall_frame *f) {
     case SYS_WRITE:    r = sys_write(p, (int64_t)f->rdi, f->rsi, f->rdx); break;
     case SYS_READ:     r = sys_read(p, (int64_t)f->rdi, f->rsi, f->rdx); break;
     case SYS_OPEN:     r = sys_open(p, f->rdi, f->rsi); break;
+    case SYS_MAP_FILE: r = sys_map_file(p, f->rdi, f->rsi); break;
     case SYS_SOCKET:   r = sys_socket(p, f->rdi); break;
     case SYS_CONNECT:  r = sys_connect(p, (int64_t)f->rdi, f->rsi, f->rdx, f->r10); break;
     case SYS_RESOLVE:  r = sys_resolve(f->rdi, f->rsi); break;

@@ -12,6 +12,7 @@ bool user_range_ok(uint64_t addr, uint64_t len, bool write) {
     uint64_t space = read_cr3() & ~0xFFFUL;
     for (uint64_t page = ALIGN_DOWN(addr, PAGE_SIZE); page < addr + len; page += PAGE_SIZE) {
         uint64_t e = vmm_query(space, page);
+        if (!e && process_fault_in(page)) e = vmm_query(space, page);
         if (!e || !(e & VMM_USER) || (write && !(e & VMM_WRITE))) return false;
     }
     return true;

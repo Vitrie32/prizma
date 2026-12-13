@@ -31,7 +31,7 @@ static void user_thread_entry(void *arg) {
 /* Builds the initial user stack (argc, argv pointers, strings) while p's address space is active.
  * Interrupts stay off so the scheduler cannot switch CR3 underneath us. */
 static int setup_stack(struct process *p, const char *const *argv) {
-    uint64_t base = USER_STACK_TOP - USER_STACK_SIZE;
+    uint64_t base = USER_STACK_TOP - USER_STACK_EAGER;
     for (uint64_t page = base; page < USER_STACK_TOP; page += PAGE_SIZE) {
         uint64_t frame = pmm_alloc();
         if (!frame || !vmm_map_in(p->space, page, frame, VMM_USER | VMM_WRITE | VMM_NX)) {
@@ -44,7 +44,7 @@ static int setup_stack(struct process *p, const char *const *argv) {
     size_t argc = 0, strings = 0;
     while (argv && argv[argc] && argc < MAX_ARGS) strings += strlen(argv[argc++]) + 1;
     uint64_t need = ALIGN_UP(strings, 16) + (argc + 2) * 8 + 16;
-    if (need > USER_STACK_SIZE / 2) return -PRIZMA_EINVAL;
+    if (need > USER_STACK_EAGER / 2) return -PRIZMA_EINVAL;
 
     uint64_t flags = irq_save();
     uint64_t old = read_cr3();
@@ -97,7 +97,7 @@ int process_spawn_fds(const char *path, const char *const *argv, struct process 
         else if (vfs_read(node, 0, loaded, node->size) != (int64_t)node->size) err = -PRIZMA_ENOEXEC;
         image = loaded;
     }
-    if (!err) err = elf_load(p, image, node->size);
+    if (!err) err = elf_load(p, image, node->size, node->data ? node : NULL);
     kfree(loaded);
     if (!err) err = setup_stack(p, argv);
     if (!err) {
@@ -263,4 +263,19 @@ int process_kill(int pid) {
 void process_check_killed(void) {
     struct process *p = process_current();
     if (p && p->killed) process_exit(137);
+}
+
+bool process_fault_in(uint64_t addr) {
+    struct process *p = process_current();
+    if (!p || addr >= USER_TOP) return false;
+    uint64_t page = ALIGN_DOWN(addr, PAGE_SIZE);
+    bool stack = page >= USER_STACK_TOP - USER_STACK_SIZE && page < USER_STACK_TOP;
+    bool heap = page >= p->lazy_start && page < ALIGN_UP(p->brk, PAGE_SIZE);
+    if (!stack && !heap) return false;
+    if (vmm_query(p->space, page)) return false;   /* present: a protection fault, not ours */
+    uint64_t frame = pmm_alloc();
+    if (!frame) return false;
+    if (!vmm_map_in(p->space, page, frame, VMM_USER | VMM_WRITE | VMM_NX)) { pmm_free(frame); return false; }
+    p->user_pages++;
+    return true;
 }

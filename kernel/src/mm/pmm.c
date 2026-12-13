@@ -6,6 +6,9 @@
 
 /* One bit per 4 KiB frame up to the highest usable address. 1 = used. */
 static uint8_t *bitmap;
+/* Extra owners per frame beyond the first, for pages shared between processes (program code,
+ * mapped system files). 255 means "pinned": such a frame is never freed again. */
+static uint8_t *extra_refs;
 static size_t bitmap_frames, total_pages, free_pages, next_hint;
 
 static inline void bit_set(size_t i)   { bitmap[i / 8] |= 1 << (i % 8); }
@@ -20,7 +23,7 @@ void pmm_init(void) {
         if (e->type == LIMINE_MEMMAP_USABLE && e->base + e->length > top) top = e->base + e->length;
     }
     bitmap_frames = top / PAGE_SIZE;
-    size_t bitmap_bytes = ALIGN_UP(DIV_ROUND_UP(bitmap_frames, 8), PAGE_SIZE);
+    size_t bitmap_bytes = ALIGN_UP(DIV_ROUND_UP(bitmap_frames, 8) + bitmap_frames, PAGE_SIZE);
 
     /* Place the bitmap at the start of the first usable region that fits it. */
     uint64_t bitmap_phys = 0;
@@ -32,7 +35,9 @@ void pmm_init(void) {
     }
     if (!bitmap_phys) panic("pmm: no room for the frame bitmap");
     bitmap = phys_to_virt(bitmap_phys);
-    memset(bitmap, 0xFF, bitmap_bytes);
+    memset(bitmap, 0xFF, DIV_ROUND_UP(bitmap_frames, 8));
+    extra_refs = bitmap + DIV_ROUND_UP(bitmap_frames, 8);
+    memset(extra_refs, 0, bitmap_frames);
 
     for (uint64_t i = 0; i < mm->entry_count; i++) {
         struct limine_memmap_entry *e = mm->entries[i];
@@ -80,6 +85,10 @@ void pmm_free_contig(uint64_t phys, size_t pages) {
     for (size_t i = 0; i < pages; i++) {
         size_t f = phys / PAGE_SIZE + i;
         if (f >= bitmap_frames || !bit_test(f)) panic("pmm: double free or bad frame 0x%lx", f * PAGE_SIZE);
+        if (extra_refs[f]) {
+            if (extra_refs[f] != 255) extra_refs[f]--;
+            continue;
+        }
         bit_clear(f);
         free_pages++;
     }
@@ -88,5 +97,12 @@ void pmm_free_contig(uint64_t phys, size_t pages) {
 }
 
 void pmm_free(uint64_t phys) { pmm_free_contig(phys, 1); }
+
+void pmm_ref(uint64_t phys) {
+    size_t f = phys / PAGE_SIZE;
+    uint64_t flags = irq_save();
+    if (f < bitmap_frames && bit_test(f) && extra_refs[f] != 255) extra_refs[f]++;
+    irq_restore(flags);
+}
 size_t pmm_total_pages(void) { return total_pages; }
 size_t pmm_free_pages(void) { return free_pages; }

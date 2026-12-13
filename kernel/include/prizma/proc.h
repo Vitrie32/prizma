@@ -5,7 +5,11 @@
 
 #define USER_TOP        0x0000800000000000UL
 #define USER_STACK_TOP  0x00007ffffffff000UL
-#define USER_STACK_SIZE (256 * 1024)
+/* The stack may grow to USER_STACK_SIZE; only its top USER_STACK_EAGER bytes exist at start,
+ * the rest is allocated page by page when touched (demand paging). */
+#define USER_STACK_SIZE (8UL * 1024 * 1024)
+#define USER_STACK_EAGER (16 * 1024)
+#define MAPF_USER_BASE  0x0000580000000000UL
 #define USER_HEAP_MAX   (512UL * 1024 * 1024)
 #define MAX_FDS 16
 #define MAX_ARGS 32
@@ -31,6 +35,8 @@ struct process {
     struct thread *thread;
     uint64_t entry, user_rsp;
     uint64_t brk_start, brk;
+    uint64_t lazy_start;         /* demand-zero pages from here (.bss tail) up to brk */
+    uint64_t mapf_next;          /* next free address for map_file */
     uint64_t user_pages;
     struct file *fds[MAX_FDS];
     struct waitqueue child_exit; /* woken when a child of this process exits */
@@ -66,10 +72,13 @@ size_t process_list(struct prizma_procinfo *out, size_t max);
 size_t process_count(void);
 /* Kills the current process after a CPU exception in user mode. */
 NORETURN void process_fault(uint64_t vector, const char *name, uint64_t rip, uint64_t addr);
+/* Supplies a missing page of the current process's stack or heap; false if addr is not one. */
+bool process_fault_in(uint64_t addr);
 void process_free(struct process *p); /* frees a zombie's remaining memory */
 
 /* elf.c */
-int elf_load(struct process *p, const uint8_t *image, uint64_t size);
+struct vnode;
+int elf_load(struct process *p, const uint8_t *image, uint64_t size, struct vnode *node);
 
 /* syscall.c */
 void syscall_init(void);
