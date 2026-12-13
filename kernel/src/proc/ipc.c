@@ -51,9 +51,11 @@ void ipc_send_input(int pid, const struct prizma_input_event *ev) {
         struct kmsg *t = p->mbox_tail;
         struct prizma_input_event *last = t && t->sender == 0 && t->len == sizeof(*ev) ? (void *)t->data : NULL;
         if (ev->type == PRIZMA_INPUT_MOUSE && last && last->type == PRIZMA_INPUT_MOUSE &&
-            last->buttons == ev->buttons && !last->wheel && !ev->wheel) {
+            last->buttons == ev->buttons && !last->wheel && !ev->wheel && last->absolute == ev->absolute) {
             last->dx += ev->dx;
             last->dy += ev->dy;
+            last->x = ev->x;
+            last->y = ev->y;
         } else {
             enqueue(p, 0, ev, sizeof(*ev));
         }

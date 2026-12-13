@@ -6,6 +6,53 @@
 #define PS2_CMD    0x64
 #define PS2_DATA   0x60
 
+/* VMware's absolute pointer ("vmmouse", QEMU: -machine vmport=on). With it the host cursor moves
+ * the guest cursor directly, so the VM window never has to grab the mouse. The PS/2 packets keep
+ * arriving and serve only as a signal that the backdoor queue has data. */
+#define VMPORT_MAGIC 0x564D5868U
+#define VMPORT_PORT  0x5658
+#define VM_GETVERSION 10
+#define VM_ABS_DATA    39
+#define VM_ABS_STATUS  40
+#define VM_ABS_COMMAND 41
+#define VM_CMD_ENABLE   0x45414552U
+#define VM_CMD_ABSOLUTE 0x53424152U
+#define VM_VERSION_ID   0x3442554aU
+#define VM_ERROR        0xffff0000U
+
+struct vmregs { uint32_t eax, ebx, ecx, edx; };
+
+static struct vmregs vmport(uint32_t cmd, uint32_t arg) {
+    struct vmregs r;
+    __asm__ volatile("inl %%dx, %%eax"
+                     : "=a"(r.eax), "=b"(r.ebx), "=c"(r.ecx), "=d"(r.edx)
+                     : "a"(VMPORT_MAGIC), "b"(arg), "c"(cmd), "d"(VMPORT_PORT));
+    return r;
+}
+
+static bool vmmouse;
+
+static bool vmmouse_enable(void) {
+    if (vmport(VM_GETVERSION, ~0U).ebx != VMPORT_MAGIC) return false;
+    vmport(VM_ABS_COMMAND, VM_CMD_ENABLE);
+    struct vmregs st = vmport(VM_ABS_STATUS, 0);
+    if (st.eax == VM_ERROR || (st.eax & 0xFFFF) == 0) return false;
+    if (vmport(VM_ABS_DATA, 1).eax != VM_VERSION_ID) return false;
+    vmport(VM_ABS_COMMAND, VM_CMD_ABSOLUTE);
+    return true;
+}
+
+static void vmmouse_poll(void) {
+    for (;;) {
+        struct vmregs st = vmport(VM_ABS_STATUS, 0);
+        if (st.eax == VM_ERROR) { vmmouse = vmmouse_enable(); return; }
+        if ((st.eax & 0xFFFF) < 4) return;
+        struct vmregs d = vmport(VM_ABS_DATA, 4);
+        uint32_t buttons = ((d.eax & 0x20) ? 1 : 0) | ((d.eax & 0x10) ? 2 : 0) | ((d.eax & 0x08) ? 4 : 0);
+        input_mouse_absolute(d.ebx & 0xFFFF, d.ecx & 0xFFFF, buttons, (int8_t)d.edx);
+    }
+}
+
 static uint8_t packet[4];
 static int packet_len = 3, packet_pos;
 
@@ -34,6 +81,7 @@ static void mouse_irq(struct interrupt_frame *f) {
     packet[packet_pos++] = b;
     if (packet_pos < packet_len) return;
     packet_pos = 0;
+    if (vmmouse) { vmmouse_poll(); return; }
 
     uint8_t flags = packet[0];
     if (flags & 0xC0) return; /* overflow: drop the packet */
@@ -63,5 +111,8 @@ void mouse_init(void) {
     mouse_cmd(0xF3); mouse_cmd(100);        /* 100 reports per second */
     mouse_cmd(0xF4);                        /* start streaming */
     while (inb(PS2_STATUS) & 1) (void)inb(PS2_DATA);
+    vmmouse = vmmouse_enable();
     irq_register(12, mouse_irq);
 }
+
+bool mouse_is_absolute(void) { return vmmouse; }

@@ -64,6 +64,15 @@ void input_key_event(uint32_t keycode, bool pressed, uint32_t modifiers, const c
     if (pressed && text) input_push(text);
 }
 
+void input_mouse_absolute(uint32_t x, uint32_t y, uint32_t buttons, int32_t wheel) {
+    struct limine_framebuffer *fb = boot_framebuffer();
+    if (!owner_pid || !fb) return;
+    struct prizma_input_event ev = { .type = PRIZMA_INPUT_MOUSE, .buttons = buttons, .wheel = wheel, .absolute = 1,
+                                     .x = (int32_t)((uint64_t)x * (fb->width - 1) / 0xFFFF),
+                                     .y = (int32_t)((uint64_t)y * (fb->height - 1) / 0xFFFF) };
+    ipc_send_input(owner_pid, &ev);
+}
+
 void input_mouse_event(int32_t dx, int32_t dy, uint32_t buttons, int32_t wheel) {
     if (!owner_pid) return;
     struct prizma_input_event ev = { .type = PRIZMA_INPUT_MOUSE, .dx = dx, .dy = dy,

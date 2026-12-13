@@ -40,9 +40,12 @@ const char *keyboard_layout(void);
 void input_key_event(uint32_t keycode, bool pressed, uint32_t modifiers, const char *text);
 /* Routes mouse motion to the display owner (display.c). */
 void input_mouse_event(int32_t dx, int32_t dy, uint32_t buttons, int32_t wheel);
+/* Absolute pointer position, x and y scaled 0..65535 across the screen (display.c). */
+void input_mouse_absolute(uint32_t x, uint32_t y, uint32_t buttons, int32_t wheel);
 
 /* mouse.c: PS/2 mouse on IRQ12 (IntelliMouse wheel when available) */
 void mouse_init(void);
+bool mouse_is_absolute(void);
 
 /* rtc.c: CMOS real-time clock */
 struct prizma_time;

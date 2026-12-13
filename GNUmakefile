@@ -55,7 +55,7 @@ USER_CRT := $(USER_BUILD)/lib/crt0.o
 USER_LIB := $(USER_BUILD)/libc.a
 ROOT_INPUTS := $(shell find user/root)
 
-QEMUFLAGS := -M q35 -m 256M -no-reboot -serial stdio -rtc base=localtime $(if $(wildcard /dev/kvm),-accel kvm -cpu host,)
+QEMUFLAGS := -M q35,vmport=on -m 256M -no-reboot -serial stdio -rtc base=localtime $(if $(wildcard /dev/kvm),-accel kvm -cpu host,)
 
 .PHONY: all kernel run run-uefi test clean distclean
 all: $(ISO)

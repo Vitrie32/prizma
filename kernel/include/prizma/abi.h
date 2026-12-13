@@ -163,10 +163,12 @@ struct prizma_input_event {
     uint32_t keycode;
     uint32_t pressed;     /* 1 down (and auto-repeat), 0 up */
     char text[8];         /* UTF-8 text the key produces in the current layout, "" if none (keys only, on press) */
-    /* mouse (relative motion; +y is down) */
+    /* mouse: relative motion (+y is down), or an absolute position when absolute is 1 */
     int32_t dx, dy;
     uint32_t buttons;     /* PRIZMA_MOUSE_* currently held */
     int32_t wheel;
+    uint32_t absolute;    /* 1: x and y hold the pointer position in framebuffer pixels */
+    int32_t x, y;
 };
 
 struct prizma_time {

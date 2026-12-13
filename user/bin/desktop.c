@@ -266,8 +266,13 @@ int hovered_control(int x,int y) {
 }
 static void mouse(const struct prizma_input_event *e) {
     int ox=desk.mx,oy=desk.my,old_ctl=hovered_control(ox,oy);
-    desk.mx=clamp_i(ox+clamp_i(e->dx,-MAX_WIDTH,MAX_WIDTH),0,desk.back.w-1);
-    desk.my=clamp_i(oy+clamp_i(e->dy,-MAX_HEIGHT,MAX_HEIGHT),0,desk.back.h-1);
+    if (e->absolute) {
+        desk.mx=clamp_i(e->x,0,desk.back.w-1);
+        desk.my=clamp_i(e->y,0,desk.back.h-1);
+    } else {
+        desk.mx=clamp_i(ox+clamp_i(e->dx,-MAX_WIDTH,MAX_WIDTH),0,desk.back.w-1);
+        desk.my=clamp_i(oy+clamp_i(e->dy,-MAX_HEIGHT,MAX_HEIGHT),0,desk.back.h-1);
+    }
     int x=desk.mx,y=desk.my,ctl=hovered_control(x,y);
     unsigned changed=desk.buttons^e->buttons;
     bool down=changed&e->buttons&1;

@@ -94,7 +94,8 @@ void kmain(void) {
     keyboard_init();
     mouse_init();
     serial_enable_irq();
-    LOG_OK("Scheduler, system calls, PIT %d Hz, PS/2 keyboard and mouse, serial input", TIMER_HZ);
+    LOG_OK("Scheduler, system calls, PIT %d Hz, PS/2 keyboard, %s mouse, serial input", TIMER_HZ,
+           mouse_is_absolute() ? "absolute (vmmouse)" : "PS/2");
 
     thread_create("main", kernel_main, NULL, NULL);
     sti();
