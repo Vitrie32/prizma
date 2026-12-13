@@ -23,6 +23,9 @@ static volatile struct limine_executable_cmdline_request cmdline_req = { .id = L
 __attribute__((used, section(".limine_requests")))
 static volatile struct limine_rsdp_request rsdp_req = { .id = LIMINE_RSDP_REQUEST, .revision = 0 };
 
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_module_request module_req = { .id = LIMINE_MODULE_REQUEST, .revision = 0 };
+
 __attribute__((used, section(".limine_requests_start")))
 static volatile LIMINE_REQUESTS_START_MARKER;
 
@@ -53,3 +56,21 @@ const char *boot_cmdline(void) {
 }
 
 void *boot_rsdp(void) { return rsdp_req.response ? phys_to_virt(rsdp_req.response->address) : NULL; }
+
+struct limine_file *boot_module(const char *suffix) {
+    if (!module_req.response) return NULL;
+    size_t sl = 0;
+    while (suffix[sl]) sl++;
+    for (uint64_t i = 0; i < module_req.response->module_count; i++) {
+        struct limine_file *f = module_req.response->modules[i];
+        const char *p = f->path;
+        size_t pl = 0;
+        while (p[pl]) pl++;
+        if (pl >= sl) {
+            size_t j = 0;
+            while (j < sl && p[pl - sl + j] == suffix[j]) j++;
+            if (j == sl) return f;
+        }
+    }
+    return NULL;
+}
