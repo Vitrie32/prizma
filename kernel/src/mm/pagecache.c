@@ -14,6 +14,11 @@ static struct entry *buckets[BUCKETS];
 
 uint64_t pagecache_get(struct vnode *node, uint64_t index) {
     if (!node || !node->data || index * PAGE_SIZE >= node->size) return 0;
+    /* The initrd is packed with every file starting on a page boundary (tools/mkinitrd.py), so
+     * its pages can be mapped as they are: no copy at all. Those frames are not the allocator's,
+     * so references and frees leave them alone. */
+    uint64_t phys = virt_to_phys_hhdm(node->data);
+    if (phys % PAGE_SIZE == 0 && !pmm_owns(phys)) return phys + index * PAGE_SIZE;
     unsigned b = (unsigned)(((uintptr_t)node >> 4) ^ index) % BUCKETS;
     uint64_t f = irq_save();
     for (struct entry *e = buckets[b]; e; e = e->next)

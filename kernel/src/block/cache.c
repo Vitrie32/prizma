@@ -8,7 +8,7 @@
  * over and over; this keeps those reads off the disk. Writes go straight through, so a crash
  * never loses acknowledged data. */
 
-#define CACHE_LINES 1024
+#define CACHE_LINES 128   /* 66 KiB: directories and the FAT stay hot; data streams through */
 
 struct line { uint64_t sector; bool valid; uint8_t data[SECTOR_SIZE]; };
 static struct line *lines;

@@ -30,8 +30,8 @@ struct used { uint16_t flags, idx; struct used_elem ring[]; } PACKED;
 
 #define HDR 10              /* legacy virtio_net_hdr without mergeable buffers */
 #define BUF 1536            /* one Ethernet frame */
-#define RX_BUFS 64
-#define TX_SLOTS 32
+#define RX_BUFS 32
+#define TX_SLOTS 16
 
 struct queue {
     uint16_t size, last_used, free_head;

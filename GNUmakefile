@@ -217,7 +217,7 @@ $(FONT_ATLAS): tools/mkfont.py $(wildcard $(FONT_INPUTS)) $(FONT_SNAPSHOT)
 		python3 $< $@ --noto "$(NOTO_DIR)" --mono "$(MONO_FONT)"; \
 	else cp $(FONT_SNAPSHOT) $@; fi
 
-$(INITRD): $(FONT_ATLAS) $(FONT_LICENSES) $(USER_BINS) $(ROOT_INPUTS) GNUmakefile
+$(INITRD): tools/mkinitrd.py $(FONT_ATLAS) $(FONT_LICENSES) $(USER_BINS) $(ROOT_INPUTS) GNUmakefile
 	@echo "  TAR  $@"
 	@rm -rf $(BUILD)/initrd
 	@# The initrd becomes the Sistem: volume. Sources keep plain ASCII names; the
@@ -228,8 +228,8 @@ $(INITRD): $(FONT_ATLAS) $(FONT_LICENSES) $(USER_BINS) $(ROOT_INPUTS) GNUmakefil
 	@cp user/root/README "$(BUILD)/initrd/Beni oku.txt"
 	@cp $(USER_BINS) $(BUILD)/initrd/Programlar/
 	@llvm-strip --strip-all $(BUILD)/initrd/Programlar/*  # debug info stays in build/user/bin
-	@LC_ALL=C tar --format=ustar --sort=name --owner=0 --group=0 --numeric-owner \
-		--mtime=@0 --mode='u+rwX,go+rX,go-w' -cf $@.tmp -C $(BUILD)/initrd .
+	@# Page-aligned USTAR: the kernel maps initrd pages into programs without copying them.
+	@python3 tools/mkinitrd.py $(BUILD)/initrd $@.tmp
 	@mv $@.tmp $@
 
 limine/limine:

@@ -106,10 +106,10 @@ void vmm_init(void) {
         map_hhdm_range(e->base, e->base + e->length, VMM_WRITE | VMM_NX);
     }
 
-    /* Give every kernel-half PML4 slot a PDPT now, so the entries copied into each new
-     * address space never change and later kernel mappings show up in all of them. */
-    for (size_t i = 256; i < 512; i++)
-        if (!next_level(kernel_pml4, i, true)) panic("vmm: out of memory for kernel PDPTs");
+    /* New address spaces copy the kernel-half PML4 entries once, so every kernel slot that gets
+     * mappings later must already have its PDPT. After boot only the heap grows (the direct map
+     * and the kernel image are complete), so that one slot is enough: 4 KiB instead of 1 MiB. */
+    if (!next_level(kernel_pml4, (HEAP_BASE >> 39) & 0x1FF, true)) panic("vmm: out of memory for the heap PDPT");
 
     write_cr3(kernel_pml4_phys);
 }

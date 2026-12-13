@@ -8,6 +8,7 @@ uint64_t pmm_alloc_contig(size_t pages);
 void pmm_free(uint64_t phys);
 void pmm_free_contig(uint64_t phys, size_t pages);
 void pmm_ref(uint64_t phys);           /* one more owner; pmm_free drops one */
+bool pmm_owns(uint64_t phys);          /* false for memory the allocator never hands out */
 
 /* pagecache.c: read-only pages of immutable (initrd) files, shared by every process that maps
  * them. Returns a frame holding file page `index` with a reference for the caller, or 0. */
