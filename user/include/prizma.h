@@ -40,6 +40,13 @@ int rename(const char *from, const char *to);
 int64_t seek(int fd, int64_t offset, int whence);
 int power(int what);
 int chdir(const char *path);
+/* networking (IPv4, host byte order addresses) */
+int socket(int type);
+int connect(int fd, uint32_t ip, uint16_t port, uint32_t timeout_ms);
+int resolve(const char *host, uint32_t *ip);
+int netinfo(struct prizma_netinfo *out);
+int ping(uint32_t ip, uint32_t timeout_ms);
+int poll(struct prizma_pollfd *fds, uint32_t count, int64_t timeout_ms);
 int64_t getcwd(char *buf, uint64_t size);
 /* Short Turkish description of a negative error code, for messages to the user. */
 const char *strerror_tr(int64_t error);

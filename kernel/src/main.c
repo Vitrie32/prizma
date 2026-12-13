@@ -10,6 +10,7 @@
 #include <prizma/proc.h>
 #include <prizma/sched.h>
 #include <prizma/block.h>
+#include <prizma/net.h>
 void vfs_mount_all(void);
 
 void boot_check(void);
@@ -105,6 +106,7 @@ void kmain(void) {
     keyboard_init();
     mouse_init();
     virtio_blk_init();
+    net_init();
     serial_enable_irq();
     LOG_OK("Scheduler, system calls, PIT %d Hz, PS/2 keyboard, %s mouse, serial input", TIMER_HZ,
            mouse_is_absolute() ? "absolute (vmmouse)" : "PS/2");

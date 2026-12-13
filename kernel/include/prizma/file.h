@@ -3,7 +3,7 @@
 #include <prizma/sched.h>
 
 /* Open files are shared between processes after spawn_fds, so they are reference counted. */
-enum file_kind { FILE_CONSOLE, FILE_VNODE, FILE_PIPE_READ, FILE_PIPE_WRITE };
+enum file_kind { FILE_CONSOLE, FILE_VNODE, FILE_PIPE_READ, FILE_PIPE_WRITE, FILE_SOCKET };
 
 #define PIPE_SIZE 4096
 struct pipe {
@@ -21,6 +21,7 @@ struct file {
     uint64_t offset;
     uint32_t flags;             /* PRIZMA_O_* for vnode files */
     struct pipe *pipe;
+    struct tcp_conn *tcp;
 };
 
 struct file *file_console(void);

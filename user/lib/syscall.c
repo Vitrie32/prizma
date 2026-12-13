@@ -3,12 +3,18 @@
 #ifdef PRIZMA_HOST
 extern int64_t host_syscall(int64_t number, uintptr_t a, uintptr_t b, uintptr_t c);
 #define syscall3 host_syscall
+#define syscall4(n, a, b, c, d) host_syscall(n, a, b, c)
 #else
 static inline int64_t syscall3(int64_t number, uintptr_t a, uintptr_t b, uintptr_t c) {
     __asm__ volatile("syscall" : "+a"(number) : "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory", "cc");
     return number;
 }
 
+static inline int64_t syscall4(int64_t number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
+    register uintptr_t r10 __asm__("r10") = d;
+    __asm__ volatile("syscall" : "+a"(number) : "D"(a), "S"(b), "d"(c), "r"(r10) : "rcx", "r11", "memory", "cc");
+    return number;
+}
 #endif
 
 _Noreturn void exit(int code) {
@@ -31,6 +37,12 @@ int unlink(const char *path) { return syscall3(SYS_UNLINK, (uintptr_t)path, 0, 0
 int rename(const char *from, const char *to) { return syscall3(SYS_RENAME, (uintptr_t)from, (uintptr_t)to, 0); }
 int64_t seek(int fd, int64_t offset, int whence) { return syscall3(SYS_SEEK, fd, (uintptr_t)offset, whence); }
 int power(int what) { return syscall3(SYS_POWER, what, 0, 0); }
+int socket(int type) { return syscall3(SYS_SOCKET, type, 0, 0); }
+int connect(int fd, uint32_t ip, uint16_t port, uint32_t timeout_ms) { return syscall4(SYS_CONNECT, fd, ip, port, timeout_ms); }
+int resolve(const char *host, uint32_t *ip) { return syscall3(SYS_RESOLVE, (uintptr_t)host, (uintptr_t)ip, 0); }
+int netinfo(struct prizma_netinfo *out) { return syscall3(SYS_NETINFO, (uintptr_t)out, 0, 0); }
+int ping(uint32_t ip, uint32_t timeout_ms) { return syscall3(SYS_PING, ip, timeout_ms, 0); }
+int poll(struct prizma_pollfd *fds, uint32_t count, int64_t timeout_ms) { return syscall3(SYS_POLL, (uintptr_t)fds, count, (uintptr_t)timeout_ms); }
 int chdir(const char *path) { return syscall3(SYS_CHDIR, (uintptr_t)path, 0, 0); }
 int64_t getcwd(char *buf, uint64_t size) { return syscall3(SYS_GETCWD, (uintptr_t)buf, size, 0); }
 

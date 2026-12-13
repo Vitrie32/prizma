@@ -8,6 +8,7 @@
 #include <prizma/version.h>
 #include <prizma/vfs.h>
 #include <prizma/file.h>
+#include <prizma/net.h>
 
 struct syscall_frame {
     uint64_t rax, r9, r8, r10, rdx, rsi, rdi, rip, rflags, rsp;
@@ -136,6 +137,15 @@ static int64_t sys_write(struct process *p, int64_t fd, uint64_t buf, uint64_t l
     for (uint64_t done = 0; done < len;) {
         uint64_t n = len - done < sizeof(chunk) ? len - done : sizeof(chunk);
         if (copy_from_user(chunk, (const void *)(buf + done), n)) return -PRIZMA_EFAULT;
+        if (f->kind == FILE_SOCKET) {
+            mutex_lock(&net_lock);
+            int64_t w = f->tcp ? tcp_write(f->tcp, chunk, n) : -PRIZMA_EPIPE;
+            mutex_unlock(&net_lock);
+            if (w < 0) return done ? (int64_t)done : w;
+            done += (uint64_t)w;
+            if ((uint64_t)w < n) return (int64_t)done;
+            continue;
+        }
         if (f->kind == FILE_VNODE) {
             if (f->flags & PRIZMA_O_APPEND) f->offset = f->node->size;
             int64_t w = vfs_write(f->node, f->offset, chunk, n);
@@ -169,6 +179,11 @@ static int64_t sys_read(struct process *p, int64_t fd, uint64_t buf, uint64_t le
     int64_t n;
     if (f->kind == FILE_CONSOLE) n = tty_read(chunk, len);
     else if (f->kind == FILE_PIPE_READ) n = pipe_read(f->pipe, chunk, len);
+    else if (f->kind == FILE_SOCKET) {
+        mutex_lock(&net_lock);
+        n = f->tcp ? tcp_read(f->tcp, chunk, len) : 0;
+        mutex_unlock(&net_lock);
+    }
     else if (f->kind == FILE_VNODE && (f->flags & PRIZMA_O_READ)) n = vfs_read(f->node, f->offset, chunk, len);
     else return -PRIZMA_EBADF;
     if (n <= 0) return n;
@@ -434,6 +449,91 @@ static int64_t sys_set_layout(uint64_t user_name) {
     return keyboard_set_layout(name) ? 0 : -PRIZMA_EINVAL;
 }
 
+static int64_t sys_socket(struct process *p, uint64_t type) {
+    if (type != PRIZMA_SOCK_TCP) return -PRIZMA_EINVAL;
+    if (!netif.present) return -PRIZMA_ENETDOWN;
+    int fd = 0;
+    while (fd < MAX_FDS && p->fds[fd]) fd++;
+    if (fd == MAX_FDS) return -PRIZMA_EMFILE;
+    struct file *f = kzalloc(sizeof(*f));
+    if (!f) return -PRIZMA_ENOMEM;
+    mutex_lock(&net_lock);
+    f->tcp = tcp_open();
+    mutex_unlock(&net_lock);
+    if (!f->tcp) { kfree(f); return -PRIZMA_ENOMEM; }
+    f->kind = FILE_SOCKET;
+    f->refs = 1;
+    p->fds[fd] = f;
+    return fd;
+}
+
+static int64_t sys_connect(struct process *p, int64_t fd, uint64_t ip, uint64_t port, uint64_t timeout) {
+    struct file *f = get_file(p, fd);
+    if (!f || f->kind != FILE_SOCKET) return -PRIZMA_EBADF;
+    if (port == 0 || port > 65535) return -PRIZMA_EINVAL;
+    mutex_lock(&net_lock);
+    int r = tcp_connect(f->tcp, (uint32_t)ip, (uint16_t)port, timeout ? (uint32_t)timeout : 10000);
+    mutex_unlock(&net_lock);
+    return r;
+}
+
+static int64_t sys_resolve(uint64_t user_name, uint64_t user_ip) {
+    char name[256];
+    int64_t n = strncpy_from_user(name, (const char *)user_name, sizeof(name));
+    if (n <= 0) return n ? n : -PRIZMA_EINVAL;
+    if (!user_range_ok(user_ip, 4, true)) return -PRIZMA_EFAULT;
+    uint32_t ip = 0;
+    mutex_lock(&net_lock);
+    int r = dns_resolve(name, &ip);
+    mutex_unlock(&net_lock);
+    if (r) return r;
+    return copy_to_user((void *)user_ip, &ip, 4);
+}
+
+static int64_t sys_netinfo(uint64_t user_out) {
+    struct prizma_netinfo info = { .up = netif.up, .ip = netif.ip, .netmask = netif.netmask,
+                                   .gateway = netif.gateway, .dns = netif.dns, .rx_packets = netif.rx, .tx_packets = netif.tx };
+    memcpy(info.mac, netif.mac, 6);
+    return copy_to_user((void *)user_out, &info, sizeof(info));
+}
+
+static int64_t sys_ping(uint64_t ip, uint64_t timeout) {
+    if (!netif.up) return -PRIZMA_ENETDOWN;
+    mutex_lock(&net_lock);
+    int r = net_ping((uint32_t)ip, timeout ? (uint32_t)timeout : 3000);
+    mutex_unlock(&net_lock);
+    return r;
+}
+
+/* Waits until one of the descriptors (or the mailbox) is ready, polling every 10 ms. */
+static int64_t sys_poll(struct process *p, uint64_t user_fds, uint64_t count, int64_t timeout) {
+    if (count > 64) return -PRIZMA_EINVAL;
+    struct prizma_pollfd fds[64];
+    if (copy_from_user(fds, (const void *)user_fds, count * sizeof(fds[0]))) return -PRIZMA_EFAULT;
+    uint64_t deadline = timeout >= 0 ? timer_uptime_ms() + (uint64_t)timeout : UINT64_MAX;
+    for (;;) {
+        int ready = 0;
+        for (uint64_t i = 0; i < count; i++) {
+            uint16_t ev = 0;
+            if (fds[i].fd == PRIZMA_POLL_MAILBOX) ev = p->mbox_head ? PRIZMA_POLL_IN : 0;
+            else {
+                struct file *f = get_file(p, fds[i].fd);
+                if (!f) ev = PRIZMA_POLL_IN;              /* a bad fd reports ready so read returns EBADF */
+                else if (f->kind == FILE_SOCKET) { mutex_lock(&net_lock); ev = tcp_poll_events(f->tcp); mutex_unlock(&net_lock); }
+                else if (f->kind == FILE_PIPE_READ) ev = (f->pipe->head != f->pipe->tail || !f->pipe->writers) ? PRIZMA_POLL_IN : 0;
+                else ev = PRIZMA_POLL_IN | PRIZMA_POLL_OUT;
+            }
+            fds[i].revents = ev & (fds[i].events | PRIZMA_POLL_IN);
+            if (fds[i].revents) ready++;
+        }
+        if (ready || timer_uptime_ms() >= deadline || p->killed) {
+            if (copy_to_user((void *)user_fds, fds, count * sizeof(fds[0]))) return -PRIZMA_EFAULT;
+            return ready;
+        }
+        thread_sleep_ms(10);
+    }
+}
+
 void syscall_dispatch(struct syscall_frame *f);
 void syscall_dispatch(struct syscall_frame *f) {
     struct process *p = process_current();
@@ -444,6 +544,12 @@ void syscall_dispatch(struct syscall_frame *f) {
     case SYS_WRITE:    r = sys_write(p, (int64_t)f->rdi, f->rsi, f->rdx); break;
     case SYS_READ:     r = sys_read(p, (int64_t)f->rdi, f->rsi, f->rdx); break;
     case SYS_OPEN:     r = sys_open(p, f->rdi, f->rsi); break;
+    case SYS_SOCKET:   r = sys_socket(p, f->rdi); break;
+    case SYS_CONNECT:  r = sys_connect(p, (int64_t)f->rdi, f->rsi, f->rdx, f->r10); break;
+    case SYS_RESOLVE:  r = sys_resolve(f->rdi, f->rsi); break;
+    case SYS_NETINFO:  r = sys_netinfo(f->rdi); break;
+    case SYS_PING:     r = sys_ping(f->rdi, f->rsi); break;
+    case SYS_POLL:     r = sys_poll(p, f->rdi, f->rsi, (int64_t)f->rdx); break;
     case SYS_CHDIR:    r = sys_chdir(p, f->rdi); break;
     case SYS_GETCWD:   r = sys_getcwd(p, f->rdi, f->rsi); break;
     case SYS_MKDIR:    r = sys_path_op(f->rdi, vfs_mkdir); break;

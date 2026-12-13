@@ -3,6 +3,7 @@
 #include <prizma/cpu.h>
 #include <prizma/mm.h>
 #include <prizma/proc.h>
+#include <prizma/net.h>
 
 static struct file console = { .kind = FILE_CONSOLE, .refs = 1 };
 
@@ -24,6 +25,11 @@ void file_close(struct file *f) {
         if (p->readers == 0 && p->writers == 0) kfree(p);
     }
     irq_restore(fl);
+    if (last && f->kind == FILE_SOCKET && f->tcp) {
+        mutex_lock(&net_lock);
+        tcp_close(f->tcp);
+        mutex_unlock(&net_lock);
+    }
     if (last) kfree(f);
 }
 
