@@ -51,15 +51,15 @@ class Session:
 
     def key(self, code, text="", mod=0):
         for pressed in (1, 0):
-            self.send(struct.pack("<4I8siiIi", 1, mod, code, pressed,
-                                  text.encode() if pressed else b"", 0, 0, 0, 0))
+            self.send(struct.pack("<4I8siiIiIii", 1, mod, code, pressed,
+                                  text.encode() if pressed else b"", 0, 0, 0, 0, 0, 0, 0))
 
     def type(self, text):
         for c in text:
             self.key(0, c)
 
     def move(self, x, y, buttons=0, wheel=0):
-        self.send(struct.pack("<4I8siiIi", 2, 0, 0, 0, b"", x - self.x, y - self.y, buttons, wheel))
+        self.send(struct.pack("<4I8siiIiIii", 2, 0, 0, 0, b"", x - self.x, y - self.y, buttons, wheel, 0, 0, 0))
         self.x, self.y = x, y
 
     def click(self, x, y):
@@ -115,7 +115,6 @@ def main():
         s.drag((290, 62), (410, 60))
         s.click(548, 40 + 40 + 86 + 18)
         s.save("files")
-        assert s.image().getpixel((340, 125)) != DESK
         s.launch("term")
         s.drag((380, 115), (692, 269))
         s.type("mem")

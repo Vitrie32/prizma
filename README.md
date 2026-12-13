@@ -1,5 +1,7 @@
 # Prizma
 
+<img src="docs/brand/logo.svg" width="72" alt="Prizma logo">
+
 A hobby operating system written from scratch for x86_64, in C. Boots with
 [Limine](https://github.com/limine-bootloader/limine) on BIOS and UEFI.
 
@@ -13,6 +15,19 @@ A hobby operating system written from scratch for x86_64, in C. Boots with
 - **Turkish first.** Turkish Q keyboard by default, UTF-8 everywhere.
 
 ## Status
+
+**v0.4.0 "Safir"**: files that stay.
+
+- `/home` is a FAT32 disk (`disk.img`, 64 MiB, created on the first `make run` and kept by `make clean`);
+  it also opens on Linux: `mdir -i disk.img ::/`. `/tmp` lives in memory, `/` is the read-only system
+- Kernel: PCI, virtio-blk, sector cache, VFS with mounts, FAT32 with long (Turkish) file names,
+  working directory per process, relative paths
+- Dosyalar: new folder, new text file, rename, delete (with confirmation); starts in `/home`
+- Metin düzenleyici: edit and save text (Ctrl+S); system files open read-only
+- Shell: `cd`, `pwd`, `> >> <` redirection; new `mkdir`, `rm [-r]`, `mv`, `cp`, `touch`
+- Start menu: Yeniden başlat / Kapat. The keyboard layout is remembered across reboots
+- New logo ("Kesik P") and mouse cursor; absolute mouse in QEMU, no pointer grab needed
+- `make test` runs `/bin/fstest` and then checks the disk image with `fsck.fat` and mtools
 
 **v0.3.0 "Ametist"**: the graphical desktop.
 
@@ -83,7 +98,6 @@ tools/psf2c.py      Converts a PSF console font into the C glyph table
 
 The end goal is a graphical desktop OS: windows, a taskbar, apps, mouse and keyboard.
 
-- v0.4: Writable file system (RAM disk first, then a real disk), text editor, saving settings
 - v0.5: Agent interface: an outside agent can list and invoke every app's actions; USB tablet input
 - Later: storage drivers, networking, SMP, audio
 - Later: storage (AHCI/NVMe) and file systems, USB input, networking, SMP

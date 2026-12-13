@@ -1,3 +1,4 @@
+#include <brand.h>
 #include <gui.h>
 #include <string.h>
 
@@ -23,18 +24,21 @@ static void draw(void) {
         snprintf(up,sizeof(up),"%lu sa %lu dk %lu sn",sec/3600,sec/60%60,sec%60);
         const char *keys[]={"Sürüm","Kullanılan bellek","Çalışma süresi"};
         const char *values[]={info.version,ram,up};
-        rounded(c,BOX(22,200,c.w-44,128),6,SURFACE,STROKE);
+        blit_argb(c,24,202,BRAND_LOGO_LARGE_W,BRAND_LOGO_LARGE_H,brand_logo_large);
+        text(c,24+BRAND_LOGO_LARGE_W+16,232,HEADING,INK,"Prizma");
+        text(c,24+BRAND_LOGO_LARGE_W+16,256,BODY,MUTED,"Sıfırdan yazılmış bir işletim sistemi");
+        rounded(c,BOX(22,280,c.w-44,128),6,SURFACE,STROKE);
         for (int i=0;i<3;i++) {
-            int y=201+i*42;
+            int y=281+i*42;
             if (i) fill(c,BOX(38,y,c.w-76,1),STROKE);
             text(c,38,y+27,BODY,MUTED,keys[i]);
             text(c,max_i(175,c.w-38-text_width(TITLE,values[i])),y+27,TITLE,INK,values[i]);
         }
-    } else text(c,24,230,BODY,MUTED,"Sistem bilgisi alınamadı");
+    } else text(c,24,300,BODY,MUTED,"Sistem bilgisi alınamadı");
     window_present(&win,c.clip);
 }
 int main(void) {
-    if (!window_create(&win,"Ayarlar",570,355,ICON_SETTINGS)) return 1;
+    if (!window_create(&win,"Ayarlar",570,430,ICON_SETTINGS)) return 1;
     window_action(&win,"toggle_layout","Klavye düzenini değiştir");
     draw();
     GuiEvent e;
