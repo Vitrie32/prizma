@@ -90,7 +90,7 @@ DISK      := disk.img
 DISK_MB   := 64
 diskflags = -boot d -drive file=$(1),if=none,id=d0,format=raw -device virtio-blk-pci,drive=d0,disable-legacy=off
 
-QEMUFLAGS := -M q35,vmport=on -m 256M -no-reboot -serial stdio -rtc base=localtime $(if $(wildcard /dev/kvm),-accel kvm -cpu host,) \
+QEMUFLAGS := -M q35,vmport=on -m 1G -no-reboot -serial stdio -rtc base=localtime $(if $(wildcard /dev/kvm),-accel kvm -cpu host,) \
 	$(call diskflags,$(DISK)) -netdev user,id=n0 -device virtio-net-pci,netdev=n0,disable-legacy=off
 
 .PHONY: all kernel run run-uefi test clean distclean
