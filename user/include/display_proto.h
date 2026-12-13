@@ -17,7 +17,13 @@ enum DisplayType {
     D_CLIP_GET,   /* client -> server: ask for the clipboard; answered with D_CLIP_DATA */
     D_CLIP_DATA,  /* server -> client: clipboard text */
     D_DISPLAY_SET,/* client -> server: switch the screen to display.w x display.h (0 x 0 only asks) */
-    D_DISPLAY     /* server -> client: the current screen size; display.ok is 0 if a switch failed */
+    D_DISPLAY,    /* server -> client: the current screen size; display.ok is 0 if a switch failed */
+    /* A window that stays unchanged is compressed by the desktop and its pixel buffer is freed. The
+     * client drops its mapping on D_SUSPEND and asks for a buffer again (D_RESUME) before it next draws. */
+    D_SUSPEND,    /* server -> client: the buffer of this epoch (value) is about to be released */
+    D_RELEASE,    /* client -> server: epoch (value) answered D_SUSPEND; the buffer is unmapped and untouched */
+    D_RESUME,     /* client -> server: epoch (value) needs its buffer back */
+    D_BUFFER      /* server -> client: the buffer for the current epoch; size has the same fields as D_RESIZE */
 };
 enum { MENU_ITEMS = 12, CLIP_MAX = 3800 };
 enum { MENU_SEPARATOR = 1, MENU_DISABLED = 2 }; /* item flags; a separator is drawn above the item */

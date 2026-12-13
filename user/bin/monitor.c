@@ -41,7 +41,7 @@ static const char *state(unsigned n) {
     }
 }
 static void draw(void) {
-    Canvas c=win.surface;
+    Canvas c=window_buffer(&win);
     fill(c,c.clip,WHITE);
     int card=(c.w-48)/2;
     char mem[64],up[64];

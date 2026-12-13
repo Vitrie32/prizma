@@ -33,6 +33,10 @@ accepts display events only from the service PID it originally contacted.
 | Client → desktop | `D_OPEN_FILE` | Absolute VFS path. The desktop launches a separate viewer with the path as one argument. |
 | Desktop → client | `D_CLOSE` | Request to close resources and exit. |
 | Client → desktop | `D_DESTROY` | Release the image, mapping, decorations and taskbar entry. |
+| Desktop → client | `D_SUSPEND` | Epoch whose buffer the desktop wants to release (the window has been idle). |
+| Client → desktop | `D_RELEASE` | Epoch of the `D_SUSPEND` that was accepted: the buffer is unmapped and will not be touched. |
+| Client → desktop | `D_RESUME` | Epoch of a released buffer that is needed again before drawing. |
+| Desktop → client | `D_BUFFER` | The buffer of the current epoch again, same payload as `D_RESIZE`; it already holds the window's image. |
 
 ## Surfaces and damage
 
@@ -71,11 +75,48 @@ limits are 4,096 × 2,160 pixels, 16 windows and 16 actions per window. The kern
 mappings per process, which is what the desktop's two buffers per window (current and next)
 can use at most.
 
-The desktop keeps its own back buffer. A cursor move recomposites its old and new
-footprints and any control whose hover state changed. Its receive timeout follows
+The desktop has no back buffer. Damage is collected (nearby rectangles merge) and composited
+once the message queue is empty. Each damaged rectangle is cut into tiles of at most
+256 × 32 pixels (8,192 pixels, 32 KB); every layer of a tile (background, windows in z-order,
+taskbar, menus, overlays, cursor) is drawn into one scratch buffer and the finished tile is
+copied to the framebuffer, so the screen never shows a half-drawn frame. A cursor move
+recomposites its old and new footprints and any control whose hover state changed. Its receive timeout follows
 the RTC minute boundary, pending closes and queued replies. It reaps exited
 children and removes dead clients using the process list. A client that ignores
 a close request for two seconds can be killed.
+
+## Sleeping windows
+
+A window whose pixels have not changed and that has received no event for `IDLE_MS` (2 s, in
+`user/desktop/desktop.h`) is compressed by the desktop and its buffer is freed; a minimized
+window goes after `MINIMIZED_MS`. The image is kept in the desktop's heap as 32 × 32 pixel
+tiles, each a palette of up to 128 colors plus run lengths (raw 24-bit pixels for a tile with
+more colors), with an offset table so that compositing a damage rectangle decodes only the tiles
+it touches. Colors keep their low 24 bits. `user/desktop/pack.c` has the format.
+
+1. The desktop sends `D_SUSPEND` with the epoch (only when it has no `next` buffer and nothing
+   is queued for the client) and from then on holds back everything else it would send, so
+   nothing can reach the client between `D_SUSPEND` and the answer.
+2. A client accepts when no damage is unacknowledged or unsent: it unmaps the buffer and
+   answers `D_RELEASE`. Otherwise it ignores the request, and its `D_DAMAGE` tells the desktop
+   that it kept the buffer (any damage cancels the request).
+3. On `D_RELEASE` with the right epoch the desktop codes the buffer, unmaps it and frees it
+   (the kernel frees the pages once both sides have unmapped). If memory is short, an event is
+   waiting or a resize is under way, it sends `D_BUFFER` with the same object instead.
+4. While a window sleeps the desktop composites it from the compressed tiles. A late or
+   wrong `D_RELEASE`, `D_RESUME` with another epoch or in another state, and `D_DAMAGE` from a
+   sleeping window are ignored (the damage is still acknowledged).
+5. The desktop wakes a window before it sends it any event, and before it resizes it: it makes a
+   new object, decodes the image into it and sends `D_BUFFER`, which always precedes the event
+   or `D_RESIZE`. A client that needs the buffer first (`window_buffer`) sends `D_RESUME` and
+   waits for `D_BUFFER`. If the desktop cannot make a buffer the client is disconnected.
+
+`gui.c` does this on its own. The pixels are reachable through `window_buffer()` only: while the
+buffer is released `Window.surface` keeps its size but `pixels` is NULL, and a `window_present` with
+nothing drawn since is dropped. Apps need no other change.
+
+Every buffer costs the desktop and the client a mapping: the kernel does not reuse the address range
+of an unmapped object, so each sleep and wake cycle advances it.
 
 ## Actions and input
 

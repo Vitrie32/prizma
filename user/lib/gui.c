@@ -27,8 +27,51 @@ static bool resize(Window *w, const DisplayPacket *p) {
     /* Fresh memory is black. Anything the app leaves undrawn should look like an empty window. */
     fill(w->surface,w->surface.clip,WHITE);
     w->epoch = p->size.epoch;
+    w->suspended = false;
     w->dirty = BOX(0,0,0,0);
     w->us = p->size.us;
+    return true;
+}
+
+/* The desktop released the buffer (D_SUSPEND) because nothing changed for a while. Not while
+ * damage is unacknowledged: the desktop sees it and keeps the buffer. */
+static void suspend(Window *w, uint32_t epoch) {
+    if (w->suspended || !w->shm || epoch != w->epoch || w->pending || w->dirty.w) return;
+    shm_unmap(w->shm);
+    w->shm = 0;
+    w->surface.pixels = NULL;
+    w->suspended = true;
+    window_send(w,&(DisplayPacket){.type=D_RELEASE,.value=epoch});
+}
+
+/* Maps the buffer the desktop made again (D_BUFFER). It already holds the window's image. */
+static bool restore(Window *w, const DisplayPacket *p) {
+    if (!w->suspended) return true;
+    if (p->size.epoch != w->epoch || p->size.w != w->surface.w || p->size.h != w->surface.h || p->size.shm <= 0)
+        return false;
+    intptr_t addr = shm_map(p->size.shm);
+    if (addr <= 0) return false;
+    w->shm = p->size.shm;
+    w->surface.pixels = (Color *)addr;
+    w->suspended = false;
+    w->us = p->size.us;
+    return true;
+}
+
+/* Asks for the buffer after a suspend. Between D_RELEASE and the answer the desktop sends nothing
+ * but D_BUFFER (it brings the buffer back before any event or resize), so waiting here cannot
+ * swallow events. */
+static bool wake(Window *w) {
+    window_send(w,&(DisplayPacket){.type=D_RESUME,.value=w->epoch});
+    int64_t end = uptime()+5000;
+    struct prizma_msg raw;
+    DisplayPacket p;
+    while (w->suspended) {
+        int64_t left = end-uptime();
+        if (left <= 0 || msg_recv(&raw,left)) return false;
+        if (raw.sender == (unsigned)w->server && display_decode(&raw,&p) && p.type == D_BUFFER && !restore(w,&p))
+            return false;
+    }
     return true;
 }
 
@@ -50,7 +93,12 @@ bool window_create(Window *w, const char *title, int width, int height, enum App
     return false;
 }
 
-Canvas window_buffer(Window *w) { return w->surface; }
+/* The one way to reach the pixels: a suspended window gets its buffer back here, when the app is about
+ * to draw, not when an event arrives. */
+Canvas window_buffer(Window *w) {
+    if (w->suspended && !wake(w)) exit(1);
+    return w->surface;
+}
 
 /* One rectangle in flight at a time. Whatever is drawn meanwhile accumulates in w->dirty and goes
  * out in a single packet once the desktop has acknowledged the previous one. */
@@ -64,7 +112,8 @@ static void upload(Window *w) {
 
 void window_present(Window *w, Rect damage) {
     Rect r = intersection(damage,w->surface.clip);
-    if (!r.w || !r.h) return;
+    /* Nothing was drawn since the buffer was released, and the desktop still has the image. */
+    if (!r.w || !r.h || w->suspended) return;
     if (w->dirty.w) {
         int x = min_i(w->dirty.x,r.x), y = min_i(w->dirty.y,r.y);
         int right = max_i(w->dirty.x+w->dirty.w,r.x+r.w), bottom = max_i(w->dirty.y+w->dirty.h,r.y+r.h);
@@ -76,7 +125,7 @@ void window_present(Window *w, Rect damage) {
 
 void window_destroy(Window *w) {
     window_send(w,&(DisplayPacket){.type=D_DESTROY});
-    shm_unmap(w->shm);
+    if (w->shm) shm_unmap(w->shm);
 }
 
 int window_next(Window *w, GuiEvent *e, int timeout) {
@@ -93,6 +142,9 @@ int window_next(Window *w, GuiEvent *e, int timeout) {
                 w->pending = false;
                 upload(w);
             }
+        } else if (e->p.type == D_SUSPEND) suspend(w,e->p.value);
+        else if (e->p.type == D_BUFFER) {
+            if (!restore(w,&e->p)) return -1;
         } else {
             if (e->p.type == D_RESIZE && !resize(w,&e->p)) return -1;
             if (e->p.type == D_LAYOUT) w->us = e->p.value;

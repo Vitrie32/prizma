@@ -1,9 +1,16 @@
 #pragma once
 #include <gui.h>
+#include "pack.h"
 enum { WINDOW_LIMIT=16, BAR=52, CAPTION=40 };
+/* A window whose pixels and input have been quiet this long is compressed and its buffer freed
+ * (a minimized one after the short delay, which lets the client finish its last redraw). */
+enum { IDLE_MS=2000, MINIMIZED_MS=100 };
 /* A window's pixels live in a shared memory object that this process created, so its size is known.
  * The client draws into it; the desktop only reads. */
 typedef struct { int shm; Canvas pixels; } Buffer;
+/* AWAKE: the client holds a buffer. DOZING: D_SUSPEND is out and the desktop sends the client nothing
+ * until it answers. ASLEEP: the client has released its buffer and live is gone; packed is the image. */
+enum Sleep { AWAKE, DOZING, ASLEEP };
 typedef struct {
     int pid, icon;
     uint32_t epoch;
@@ -13,6 +20,10 @@ typedef struct {
      * desktop shows what it covers and leaves the rest white) until the first D_DAMAGE of the
      * new epoch arrives; next is the buffer made for that epoch until then. */
     Buffer live, next;
+    Packed packed;
+    enum Sleep sleep;
+    uint32_t dozed;  /* the epoch D_SUSPEND named */
+    int64_t quiet;   /* when the pixels last changed or the client last got an event */
     char title[96];
     struct { char id[32], label[64]; } actions[MAX_ACTIONS];
     int action_count;
@@ -20,7 +31,7 @@ typedef struct {
     unsigned queued;
 } Client;
 typedef struct {
-    Canvas back, screen;
+    Canvas screen;
     Client clients[WINDOW_LIMIT];
     int order[WINDOW_LIMIT], count, active;
     int mx, my, drag, grab_x, grab_y, capture;

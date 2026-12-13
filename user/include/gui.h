@@ -3,11 +3,13 @@
 #include <prizma.h>
 
 typedef struct {
-    Canvas surface; /* the pixels the desktop shows: shared memory, one copy */
+    Canvas surface; /* the pixels the desktop shows: shared memory, one copy. While the desktop has the
+                     * buffer released (an idle window) w and h stay valid but pixels is NULL: reach the
+                     * pixels through window_buffer, which brings the buffer back */
     int server, shm;
     Rect dirty;     /* changed since the last D_DAMAGE; empty when w is 0 */
     uint32_t epoch, ticket;
-    bool pending, us, focused;
+    bool pending, us, focused, suspended;
 } Window;
 typedef struct {
     DisplayPacket p;

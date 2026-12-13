@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 W, H, PITCH = 1280, 800, 1280 * 4 + 64
 BIN, ROOT, OUT = (Path(p).resolve() for p in sys.argv[1:])
@@ -111,6 +111,32 @@ KEY = dict(f12=0x58, l=0x26, t=0x14, w=0x11, f=0x21, r=0x13, d=0x20, enter=0x1c,
 
 
 D_CREATE, D_DAMAGE, D_DESTROY, D_READY, D_ACK = 0x50330001, 0x50330003, 0x50330004, 0x50330008, 0x5033000A
+D_SUSPEND, D_RELEASE, D_RESUME, D_BUFFER = 0x5033001A, 0x5033001B, 0x5033001C, 0x5033001D
+IDLE = 2.0  # IDLE_MS in user/desktop/desktop.h
+
+
+def mapped(pid):
+    """Names of the shared pixel buffers a process has mapped."""
+    names = set()
+    for line in Path(f"/proc/{pid}/maps").read_text().splitlines():
+        parts = line.split()
+        if len(parts) > 5 and "/shm." in parts[5]:
+            names.add(parts[5].rsplit("/", 1)[1])
+    return names
+
+
+def same(a, b, what="the screen"):
+    box = ImageChops.difference(a, b).getbbox()
+    assert box is None, f"{what} changed: pixels differ in {box}"
+
+
+def asleep(s):
+    """Waits until the desktop holds no window buffers: every window was compressed and released."""
+    s.until(lambda: not mapped(s.proc.pid), IDLE + 4)
+    clients = [int(p.name[4:]) for p in s.directory.glob("pid.*") if int(p.name[4:]) != s.proc.pid]
+    for pid in clients:
+        if (s.directory / f"pid.{pid}").exists() and Path(f"/proc/{pid}").exists():
+            assert not mapped(pid), "a client still maps its buffer after the desktop released it"
 
 
 def hostile(s):
@@ -160,10 +186,120 @@ def hostile(s):
         damage(epoch, ticket, *rect)
         damage(epoch + 7, ticket + 100, 0, 0, width, height)  # a stale or invented epoch
     s.settle()
+    sleep_protocol(s, pid, receive, damage, epoch, shm, pixels, width, height)
     s.send(struct.pack("<I", D_DESTROY), pid)
     s.settle()
     pixels.close()
     os.close(box)
+
+
+def sleep_protocol(s, pid, receive, damage, epoch, shm, pixels, width, height):
+    """The idle protocol seen from a client that lies: answers out of turn, with wrong epochs, writes
+    after it released and asks for the buffer twice. The desktop must stay up and the image must survive."""
+    def send(kind, value):
+        s.send(struct.pack("<II", kind, value), pid)
+
+    def sleeping():
+        s.until(lambda: f"shm.{shm}" not in mapped(s.proc.pid), 3)
+
+    # Noise needs raw tiles, stripes need palettes and runs, flat red needs a single colour.
+    rng = bytes((i * 2654435761 >> 7) & 255 for i in range(width * 40 * 4))
+    expect = bytearray(width * height * 4)
+    for y in range(height):
+        for x in range(0, width, 1):
+            i = (y * width + x) * 4
+            if y < 40 and x < width // 2:
+                expect[i:i + 4] = rng[(y * width + x) * 4 % len(rng):][:3] + b"\0"
+            elif y >= 100 and (x // 7) % 3 == 0:
+                expect[i:i + 4] = struct.pack("<I", 0x336699 + y)
+            else:
+                expect[i:i + 4] = struct.pack("<I", 0xff0000)
+    pixels[:] = bytes(expect)
+    damage(epoch, 50, 0, 0, width, height)
+    send(D_RELEASE, epoch)  # nothing was asked: ignored
+    send(D_RESUME, epoch)   # it still has the buffer: ignored
+    assert struct.unpack_from("<I", receive(D_SUSPEND), 4)[0] == epoch
+    send(D_RELEASE, epoch + 5)  # the wrong epoch does not release anything
+    s.settle()
+    assert f"shm.{shm}" in mapped(s.proc.pid)
+    damage(epoch, 51, 0, 0, 10, 10)  # damage means it kept the buffer: the desktop stops waiting for an answer
+    assert struct.unpack_from("<I", receive(D_SUSPEND), 4)[0] == epoch  # and asks again once it is quiet
+    send(D_RELEASE, epoch)
+    sleeping()
+    s.settle()
+    before = s.image()
+    pixels[:] = bytes(width * height * 4)  # writes after the release must not show: it is not read any more
+    damage(epoch, 52, 0, 0, width, height)
+    s.settle()
+    same(before, s.image(), "a window that wrote after it released its buffer")
+    send(D_RESUME, epoch + 1)  # wrong epoch: no buffer
+    send(D_RESUME, epoch)
+    ready = receive(D_BUFFER)
+    e2, w2, h2, _, _, shm2 = struct.unpack_from("<Iiiiii", ready, 4)
+    assert (e2, w2, h2) == (epoch, width, height) and shm2 != shm
+    with (s.directory / f"shm.{shm2}").open("r+b") as file:
+        fresh = mmap.mmap(file.fileno(), 0)
+    assert bytes(fresh[:]) == bytes(expect), "the buffer after a resume differs from the image before the suspend"
+    send(D_RESUME, epoch)  # already awake: ignored
+    damage(epoch, 53, 0, 0, 10, 10)
+    assert struct.unpack_from("<I", receive(D_SUSPEND), 4)[0] == epoch
+    send(D_RELEASE, epoch)
+    s.until(lambda: f"shm.{shm2}" not in mapped(s.proc.pid), 3)
+    fresh.close()
+    s.settle()
+    assert (255, 0, 0) in {color for _, color in s.image().getcolors(maxcolors=1 << 22)}  # drawn from the compressed image
+
+
+def sleep_apps(s):
+    """Idle windows are compressed and released. Input, partial redraws, minimizing and resizing bring
+    them back, and what is on the screen never changes because of it."""
+    down, up = 0x150, 0x148
+
+    def shot():
+        s.settle()
+        return s.image()
+
+    s.launch("dos")
+    s.click(186, 221)  # the Sistem folder has entries to select
+    s.move(700, 700)  # the pointer stays out of the window
+    s.key(down)
+    first = shot()
+    s.key(down)
+    second = shot()
+    assert ImageChops.difference(first, second).getbbox()
+    s.key(up)
+    same(first, shot())
+    asleep(s)
+    same(first, shot(), "the compressed window")
+    s.key(down)  # the key wakes the window: it gets its buffer before the event, then redraws one row
+    same(second, shot(), "a partial redraw after a resume")
+    asleep(s)
+    s.key(up)
+    same(first, shot())
+
+    # Minimizing compresses at once, long before the idle delay.
+    begin = time.monotonic()
+    s.click(861, 62)
+    asleep(s)
+    assert time.monotonic() - begin < IDLE
+    s.click(170, 766)  # its taskbar button: the window comes back as it was
+    s.move(700, 700)
+    same(first, shot())
+
+    # Maximizing a sleeping window gives the client its old buffer first, then the new one.
+    asleep(s)
+    s.click(400, 57)
+    s.click(400, 57)
+    maximized = shot()
+    assert maximized.getpixel((3, 123)) != DESK
+    asleep(s)
+    same(maximized, shot())
+    s.click(400, 20)
+    s.click(400, 20)
+    s.move(700, 700)
+    same(first, shot())
+    s.key(0x3e, mod=4)
+    s.settle()
 
 
 def ufuk(s):
@@ -182,7 +318,7 @@ def ufuk(s):
         s.key(KEY["enter"])
         s.settle()
 
-    for page in ("yazi", "listeler", "tablolar", "baglantilar", "css", "turkce", "gorsel"):
+    for page in ("yazi", "listeler", "tablolar", "baglantilar", "css", "turkce", "gorsel", "yerlesim"):
         go(base + page + ".html")
         s.save("ufuk-" + page)
     go(base + "uzun.html")
@@ -369,6 +505,9 @@ def main():
         s.click(1155, 773)
         s.until(lambda: (s.directory / "layout").read_text() == "tr")
 
+        s.key(0x3e, mod=4)  # close Ayarlar
+        s.settle()
+        sleep_apps(s)
         hostile(s)
         ufuk(s)
 

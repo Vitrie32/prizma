@@ -19,11 +19,12 @@ static int slot_for(int pid) {
     return -1;
 }
 
-/* Preserve reliable control messages across a full receiver queue. Never block the compositor. */
-static void notify(int slot,DisplayPacket p) {
+/* Preserve reliable control messages across a full receiver queue. Never block the compositor.
+ * A dozing client may already have released its buffer, so nothing reaches it until it answers. */
+static void post(int slot,DisplayPacket p) {
     Client *w=&desk.clients[slot];
     if (w->disconnected) return;
-    if (!w->queued) {
+    if (!w->queued && w->sleep!=DOZING) {
         int err=display_send(w->pid,&p);
         if (!err) return;
         if (err==-PRIZMA_ESRCH) { w->disconnected=true; return; }
@@ -37,6 +38,47 @@ static void notify(int slot,DisplayPacket p) {
     if (w->queued<ARRAY_SIZE(w->queue)) { w->queue[w->queued++]=p; return; }
     /* Disconnect a stalled peer. A missing tile acknowledgement must never wedge a live GUI. */
     w->disconnected=true;
+}
+/* Goes ahead of anything already waiting: a client needs its buffer before the events held for it. */
+static void post_first(int slot,DisplayPacket p) {
+    Client *w=&desk.clients[slot];
+    if (!w->queued) { post(slot,p); return; }
+    if (w->queued==ARRAY_SIZE(w->queue)) { w->disconnected=true; return; }
+    memmove(w->queue+1,w->queue,w->queued++*sizeof(w->queue[0]));
+    w->queue[0]=p;
+}
+static void send_buffer(int slot) {
+    Client *w=&desk.clients[slot];
+    post_first(slot,(DisplayPacket){.type=D_BUFFER,.size={w->dozed,w->live.pixels.w,w->live.pixels.h,
+        w->maximized,desk.us,w->live.shm}});
+}
+/* Makes a new buffer for a sleeping client, decodes its image into it and sends it over. */
+static bool wake(int slot) {
+    Client *w=&desk.clients[slot];
+    int width=w->packed.w,height=w->packed.h;
+    int id=shm_create((size_t)width*height*sizeof(Color));
+    intptr_t addr=id>0 ? shm_map(id) : -1;
+    if (addr<=0) {
+        if (id>0) shm_unmap(id);
+        w->disconnected=true; /* it cannot draw again without its buffer */
+        return false;
+    }
+    Canvas pixels=canvas((Color *)addr,width,height,width);
+    pack_blit(pixels,0,0,&w->packed,pixels.clip);
+    pack_free(&w->packed);
+    w->live=(Buffer){id,pixels};
+    w->sleep=AWAKE;
+    send_buffer(slot);
+    return true;
+}
+/* Events to the client count as interaction, and a sleeping client gets its buffer before the first. */
+static void notify(int slot,DisplayPacket p) {
+    Client *w=&desk.clients[slot];
+    if (p.type!=D_ACK) {
+        w->quiet=uptime();
+        if (w->sleep==ASLEEP && !wake(slot)) return;
+    }
+    post(slot,p);
 }
 static void focus(int slot) {
     if (slot==desk.active) return;
@@ -74,6 +116,7 @@ static void remove_window(int slot) {
     Rect old=w->frame;
     release(&w->live);
     release(&w->next);
+    pack_free(&w->packed);
     for (int i=0;i<desk.count;i++) if (desk.order[i]==slot) {
         memmove(desk.order+i,desk.order+i+1,(desk.count-i-1)*sizeof(int));
         break;
@@ -90,6 +133,7 @@ static void remove_window(int slot) {
 /* Gives the client area of the new frame its own buffer. The old frame stays valid if that fails. */
 static bool set_frame(int slot,Rect frame) {
     Client *w=&desk.clients[slot];
+    if (w->sleep==ASLEEP && !wake(slot)) return false; /* the client maps its old buffer, then the new one */
     int width=frame.w-2,height=frame.h-CAPTION-1;
     int id=shm_create((size_t)width*height*sizeof(Color));
     if (id<=0) return false;
@@ -110,9 +154,9 @@ static void create(int pid,const DisplayPacket *p) {
     int slot=slot_for(0);
     if (slot<0 || p->create.w<1 || p->create.w>MAX_WIDTH || p->create.h<1 ||
         p->create.h>MAX_HEIGHT || p->create.icon<0 || p->create.icon>=ICON_COUNT) goto reject;
-    int width=clamp_i(p->create.w+2,220,desk.back.w);
+    int width=clamp_i(p->create.w+2,220,desk.screen.w);
     int height=clamp_i(p->create.h+CAPTION+1,100,bar_box().y);
-    int x=clamp_i((desk.back.w-width)/2-94+(desk.count%5)*58,0,desk.back.w-width);
+    int x=clamp_i((desk.screen.w-width)/2-94+(desk.count%5)*58,0,desk.screen.w-width);
     int y=clamp_i(42+(desk.count%6)*54,0,bar_box().y-height);
     if (!set_frame(slot,BOX(x,y,width,height))) goto reject;
     Client *w=&desk.clients[slot];
@@ -128,7 +172,7 @@ reject:
 static void maximize(int slot) {
     Client *w=&desk.clients[slot];
     Rect old=w->frame;
-    Rect target=w->maximized?w->restore:BOX(0,0,desk.back.w,bar_box().y);
+    Rect target=w->maximized?w->restore:BOX(0,0,desk.screen.w,bar_box().y);
     if (!set_frame(slot,target)) return;
     if (!w->maximized) w->restore=old;
     w->maximized=!w->maximized;
@@ -158,7 +202,7 @@ static void save_settings(void) {
     if (fd<0) return;
     char text[64];
     int n=snprintf(text,sizeof(text),"klavye=%s\n",desk.us?"us":"tr");
-    if (resolution_saved) n+=snprintf(text+n,sizeof(text)-n,"ekran=%dx%d\n",desk.back.w,desk.back.h);
+    if (resolution_saved) n+=snprintf(text+n,sizeof(text)-n,"ekran=%dx%d\n",desk.screen.w,desk.screen.h);
     write(fd,text,n);
     close(fd);
 }
@@ -188,19 +232,15 @@ static void layout(bool us) {
         notify(i,(DisplayPacket){.type=D_LAYOUT,.value=us});
     paint(bar_box());
 }
-/* Switches the screen resolution and fits every window into the new screen. The back buffer
- * is allocated first so a failure leaves everything as it was. */
+/* Switches the screen resolution and fits every window into the new screen. Nothing is allocated
+ * for the screen itself, so a failed mode switch leaves everything as it was. */
 static bool set_resolution(int w,int h) {
-    if (w==desk.back.w && h==desk.back.h) return true;
+    if (w==desk.screen.w && h==desk.screen.h) return true;
     if (w<640 || h<480 || w>MAX_WIDTH || h>MAX_HEIGHT) return false;
-    Color *back=malloc((size_t)w*h*sizeof(Color));
-    if (!back) return false;
     struct prizma_fb_info fb;
     if (display_mode((uint32_t)w,(uint32_t)h,&fb)<0 || fb.width!=(uint32_t)w || fb.height!=(uint32_t)h ||
-        fb.pitch%4 || fb.pitch/4<fb.width) { free(back); return false; }
-    free(desk.back.pixels);
+        fb.pitch%4 || fb.pitch/4<fb.width) return false;
     desk.screen=canvas((Color *)fb.address,w,h,fb.pitch/4);
-    desk.back=canvas(back,w,h,w);
     desk.menu=false; desk.ctx.open=false; desk.sw.open=false; desk.snap=0;
     desk.drag=desk.resize=-1;
     desk.mx=clamp_i(desk.mx,0,w-1); desk.my=clamp_i(desk.my,0,h-1);
@@ -217,7 +257,7 @@ static bool set_resolution(int w,int h) {
         if (f.w!=c->frame.w || f.h!=c->frame.h) { if (set_frame(i,f)) configure(i,D_RESIZE); }
         else c->frame=f;
     }
-    paint(desk.back.clip);
+    paint(desk.screen.clip);
     return true;
 }
 
@@ -251,7 +291,7 @@ static void ctx_open(int owner,int target,int x,int y,uint32_t count,const MenuI
         w=max_i(w,text_width(BODY,desk.ctx.items[i].label)+48);
         h+=MENU_ROW+(i && (desk.ctx.items[i].flags&MENU_SEPARATOR)?MENU_SEP:0);
     }
-    x=clamp_i(x,0,desk.back.w-w);
+    x=clamp_i(x,0,desk.screen.w-w);
     y=clamp_i(y,0,max_i(0,bar_box().y-h));
     desk.ctx.box=BOX(x,y,w,h);
     desk.ctx.open=true;
@@ -300,6 +340,16 @@ static void ctx_pick(int i) {
     else if (!strcmp(id,"close")) close_request(t);
 }
 
+/* The client released its buffer: keep the image compressed and free the pages. If memory is short, an
+ * event is waiting for it, or a resize is under way, it gets its buffer back instead. */
+static void fall_asleep(int slot) {
+    Client *w=&desk.clients[slot];
+    w->sleep=AWAKE;
+    if (w->queued || w->next.shm || !pack_image(&w->packed,w->live.pixels)) { send_buffer(slot); return; }
+    release(&w->live);
+    w->sleep=ASLEEP;
+}
+
 static void message(int pid,const DisplayPacket *p) {
     int slot=slot_for(pid);
     if (slot<0) {
@@ -312,10 +362,12 @@ static void message(int pid,const DisplayPacket *p) {
         /* The buffer is ours, so the rectangle is checked against its real size. An old epoch
          * or an invalid rectangle is ignored; either way the ticket is acknowledged. */
         Rect r=p->damage.rect;
-        Canvas c=(w->next.shm?w->next:w->live).pixels;
+        Canvas c=(w->next.shm?w->next:w->live).pixels; /* empty while the client sleeps */
+        if (w->sleep==DOZING) w->sleep=AWAKE; /* it kept its buffer: the damage is why it ignored D_SUSPEND */
         if (w->epoch==p->damage.epoch && r.w>0 && r.h>0 && r.x>=0 && r.y>=0 &&
             r.x<=c.w-r.w && r.y<=c.h-r.h) {
             bool adopt=w->next.shm;
+            w->quiet=uptime();
             if (adopt) { release(&w->live); w->live=w->next; w->next=(Buffer){0}; }
             if (!w->hidden) paint(adopt ? BOX(w->frame.x+1,w->frame.y+CAPTION,c.w,c.h) :
                 BOX(w->frame.x+1+r.x,w->frame.y+CAPTION+r.y,r.w,r.h));
@@ -323,6 +375,12 @@ static void message(int pid,const DisplayPacket *p) {
         notify(slot,(DisplayPacket){.type=D_ACK,.value=p->damage.ticket});
         break;
     }
+    case D_RELEASE: /* the answer to D_SUSPEND: the client no longer maps or writes its buffer */
+        if (w->sleep==DOZING && p->value==w->dozed) fall_asleep(slot);
+        break;
+    case D_RESUME:
+        if (w->sleep==ASLEEP && p->value==w->dozed) wake(slot);
+        break;
     case D_TITLE:
         snprintf(w->title,sizeof(w->title),"%s",p->title);
         paint(BOX(w->frame.x,w->frame.y,w->frame.w,CAPTION)); paint(bar_box()); break;
@@ -349,7 +407,7 @@ static void message(int pid,const DisplayPacket *p) {
     case D_DISPLAY_SET: {
         bool ok=!p->display.w || set_resolution(p->display.w,p->display.h);
         if (ok && p->display.w) { resolution_saved=true; save_settings(); }
-        notify(slot,(DisplayPacket){.type=D_DISPLAY,.display={desk.back.w,desk.back.h,ok}});
+        notify(slot,(DisplayPacket){.type=D_DISPLAY,.display={desk.screen.w,desk.screen.h,ok}});
         break;
     }
     case D_CLIP_GET: {
@@ -463,11 +521,11 @@ int hovered_control(int x,int y) {
 static void mouse(const struct prizma_input_event *e) {
     int ox=desk.mx,oy=desk.my,old_ctl=hovered_control(ox,oy);
     if (e->absolute) {
-        desk.mx=clamp_i(e->x,0,desk.back.w-1);
-        desk.my=clamp_i(e->y,0,desk.back.h-1);
+        desk.mx=clamp_i(e->x,0,desk.screen.w-1);
+        desk.my=clamp_i(e->y,0,desk.screen.h-1);
     } else {
-        desk.mx=clamp_i(ox+clamp_i(e->dx,-MAX_WIDTH,MAX_WIDTH),0,desk.back.w-1);
-        desk.my=clamp_i(oy+clamp_i(e->dy,-MAX_HEIGHT,MAX_HEIGHT),0,desk.back.h-1);
+        desk.mx=clamp_i(ox+clamp_i(e->dx,-MAX_WIDTH,MAX_WIDTH),0,desk.screen.w-1);
+        desk.my=clamp_i(oy+clamp_i(e->dy,-MAX_HEIGHT,MAX_HEIGHT),0,desk.screen.h-1);
     }
     int x=desk.mx,y=desk.my,ctl=hovered_control(x,y);
     unsigned changed=desk.buttons^e->buttons;
@@ -495,7 +553,7 @@ static void mouse(const struct prizma_input_event *e) {
     if (desk.resize>=0) {
         Client *w=&desk.clients[desk.resize];
         Rect old=desk.resize_rect,r=w->frame;
-        if (desk.grab_x) r.w=clamp_i(x-r.x+desk.grab_x,320,desk.back.w-r.x);
+        if (desk.grab_x) r.w=clamp_i(x-r.x+desk.grab_x,320,desk.screen.w-r.x);
         if (desk.grab_y) r.h=clamp_i(y-r.y+desk.grab_y,180,bar_box().y-r.y);
         if (r.w!=old.w || r.h!=old.h) { desk.resize_rect=r; paint(old); paint(r); }
         if (!(e->buttons&1)) {
@@ -510,11 +568,11 @@ static void mouse(const struct prizma_input_event *e) {
     if (desk.drag>=0) {
         Client *w=&desk.clients[desk.drag];
         Rect old=w->frame;
-        w->frame.x=clamp_i(x-desk.grab_x,0,desk.back.w-old.w);
+        w->frame.x=clamp_i(x-desk.grab_x,0,desk.screen.w-old.w);
         w->frame.y=clamp_i(y-desk.grab_y,0,bar_box().y-old.h);
         if (old.x!=w->frame.x || old.y!=w->frame.y) { paint(old); paint(w->frame); }
         /* Dragging against a screen edge offers to fill that half (or the whole screen at the top). */
-        int s=x<=0?1:x>=desk.back.w-1?2:y<=0?3:0;
+        int s=x<=0?1:x>=desk.screen.w-1?2:y<=0?3:0;
         if (s!=desk.snap) {
             if (desk.snap) paint(snap_rect(desk.snap));
             desk.snap=s;
@@ -547,7 +605,7 @@ static void mouse(const struct prizma_input_event *e) {
         if (!down) return;
         if (contains(BOX(10,bar_box().y+6,105,40),x,y)) { menu(!desk.menu); return; }
         if (desk.menu) menu(false);
-        if (contains(BOX(desk.back.w-143,bar_box().y+13,40,26),x,y)) { layout(!desk.us); return; }
+        if (contains(BOX(desk.screen.w-143,bar_box().y+13,40,26),x,y)) { layout(!desk.us); return; }
         for (int i=0;i<WINDOW_LIMIT;i++) if (desk.clients[i].pid && contains(task_box(i),x,y)) {
             if (desk.active==i) { desk.clients[i].hidden=true; focus_visible(); paint(desk.clients[i].frame); }
             else focus(i);
@@ -647,7 +705,7 @@ static int64_t timers(void) {
             snprintf(desk.clock,sizeof(desk.clock),"%02u:%02u",t.hour,t.minute);
             snprintf(desk.date,sizeof(desk.date),"%02u.%02u.%04u",t.day,t.month,t.year);
             next_clock=now+1000*(60-min_i(t.second,59));
-            paint(BOX(desk.back.w-99,bar_box().y,99,BAR));
+            paint(BOX(desk.screen.w-99,bar_box().y,99,BAR));
         } else next_clock=now+60000;
     }
     for (int i=0;i<WINDOW_LIMIT;i++) {
@@ -655,7 +713,7 @@ static int64_t timers(void) {
         if (closing[i].pid && closing[i].at<retry) retry=closing[i].at;
         Client *w=&desk.clients[i];
         if (w->disconnected) { remove_window(i); continue; }
-        while (w->queued) {
+        while (w->queued && w->sleep!=DOZING) {
             int rc=display_send(w->pid,w->queue);
             if (rc==-PRIZMA_ESRCH) { remove_window(i); break; }
             if (rc<0) {
@@ -664,6 +722,15 @@ static int64_t timers(void) {
             }
             memmove(w->queue,w->queue+1,--w->queued*sizeof(w->queue[0]));
         }
+        /* A quiet window with a buffer is asked to give it up. A resize in progress keeps its buffers. */
+        if (w->sleep!=AWAKE || !w->live.shm || w->next.shm) continue;
+        int64_t due=w->quiet+(w->hidden?MINIMIZED_MS:IDLE_MS);
+        if (now<due) { if (due<retry) retry=due; continue; }
+        DisplayPacket ask={.type=D_SUSPEND,.value=w->epoch};
+        int rc=w->queued ? -PRIZMA_EAGAIN : display_send(w->pid,&ask);
+        if (!rc) { w->dozed=w->epoch; w->sleep=DOZING; }
+        else if (rc==-PRIZMA_ESRCH) remove_window(i);
+        else if (now+10<retry) retry=now+10;
     }
     if (now>=next_sweep) { sweep(now); next_sweep=now+60000; }
     if (next_sweep<retry) retry=next_sweep;
@@ -676,15 +743,14 @@ int main(void) {
         fb.width<320 || fb.width>MAX_WIDTH || fb.height<360 || fb.height>MAX_HEIGHT ||
         fb.pitch%4 || fb.pitch/4<fb.width || fb.pitch/4>INT_MAX/fb.height) return 1;
     desk.screen=canvas((Color *)fb.address,fb.width,fb.height,fb.pitch/4);
-    desk.back=canvas(malloc((size_t)fb.width*fb.height*4),fb.width,fb.height,fb.width);
-    if (!desk.back.pixels || service_register("display")<0 || set_layout("tr")<0) return 1;
+    if (service_register("display")<0 || set_layout("tr")<0) return 1;
     bool us; int want_w,want_h;
     read_settings(&us,&want_w,&want_h);
     if (us && !set_layout("us")) desk.us=true;
     desk.active=desk.drag=desk.capture=desk.resize=-1;
     desk.mx=fb.width/2; desk.my=fb.height/2;
     if (want_w && set_resolution(want_w,want_h)) resolution_saved=true;
-    paint(desk.back.clip);
+    paint(desk.screen.clip);
     for (;;) {
         struct prizma_msg raw;
         /* Drain every queued event first, then draw once. */

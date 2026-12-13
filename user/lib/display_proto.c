@@ -10,8 +10,9 @@ size_t display_size(uint32_t type) {
     case D_DAMAGE: return WIRE(damage);
     case D_ACTION: return WIRE(action);
     case D_OPEN_FILE: return WIRE(path);
-    case D_READY: case D_RESIZE: return WIRE(size);
+    case D_READY: case D_RESIZE: case D_BUFFER: return WIRE(size);
     case D_LAYOUT_SET: case D_LAYOUT: case D_ACK: return WIRE(value);
+    case D_SUSPEND: case D_RELEASE: case D_RESUME: return WIRE(value);
     case D_KEY: return WIRE(key);
     case D_MOUSE: return WIRE(mouse);
     case D_INVOKE: case D_MENU_PICK: return WIRE(id);

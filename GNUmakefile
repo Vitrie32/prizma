@@ -57,7 +57,7 @@ GFX_OBJ := $(addprefix $(USER_BUILD)/lib/,gfx.o font.o brand.o)
 GUI_OBJ := $(addprefix $(USER_BUILD)/lib/,display_proto.o gui.o widgets.o)
 GFX_LIB := $(USER_BUILD)/libgfx.a
 GUI_LIB := $(USER_BUILD)/libgui.a
-DESKTOP_RENDER := $(USER_BUILD)/desktop/render.o
+DESKTOP_RENDER := $(addprefix $(USER_BUILD)/desktop/,render.o pack.o)
 USER_CRT := $(USER_BUILD)/lib/crt0.o
 USER_LIB := $(USER_BUILD)/libc.a
 # Defined before the link rules below: prerequisites are expanded when a rule is read.

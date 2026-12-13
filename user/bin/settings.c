@@ -23,7 +23,7 @@ static Rect mode_button(int i) {
     return BOX(30+(i%COLS)*(width+8),SCREEN_Y+46+(i/COLS)*44,width,36);
 }
 static void draw(void) {
-    Canvas c=win.surface;
+    Canvas c=window_buffer(&win);
     fill(c,c.clip,WHITE);
     text(c,23,40,HEADING,INK,"Klavye ve dil");
     rounded(c,BOX(22,60,c.w-44,76),6,SURFACE,STROKE);

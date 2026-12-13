@@ -4,8 +4,8 @@
 
 const char *const app_titles[]={"Terminal","Dosyalar","Metin düzenleyici","Sistem izleyici","Ayarlar","Ufuk"};
 const char *const app_paths[]={"Sistem:/Programlar/terminal","Sistem:/Programlar/files","Sistem:/Programlar/editor","Sistem:/Programlar/monitor","Sistem:/Programlar/settings","Sistem:/Programlar/ufuk"};
-Rect bar_box(void) { return BOX(0,desk.back.h-BAR,desk.back.w,BAR); }
-Rect menu_box(void) { return BOX(10,bar_box().y-383,min_i(380,desk.back.w-20),375); }
+Rect bar_box(void) { return BOX(0,desk.screen.h-BAR,desk.screen.w,BAR); }
+Rect menu_box(void) { return BOX(10,bar_box().y-383,min_i(380,desk.screen.w-20),375); }
 /* 0 = restart, 1 = power off, in the menu's bottom row */
 Rect power_box(int i) {
     Rect m=menu_box();
@@ -13,7 +13,7 @@ Rect power_box(int i) {
 }
 
 Rect task_box(int slot) {
-    int x=120, space=desk.back.w-280;
+    int x=120, space=desk.screen.w-280;
     for (int i=0;i<WINDOW_LIMIT;i++) {
         Client *w=&desk.clients[i];
         if (!w->pid) continue;
@@ -53,6 +53,12 @@ int menu_apps(int ids[ICON_COUNT]) {
     return n;
 }
 
+/* Like blit from the client's image: its buffer, or the compressed copy while the client sleeps. */
+static void client_blit(Canvas c,const Client *w,int x,int y,Rect region) {
+    if (w->packed.data) pack_blit(c,x,y,&w->packed,region);
+    else blit(c,x,y,w->live.pixels,region);
+}
+
 static void window_draw(Canvas c,int slot) {
     Client *w=&desk.clients[slot];
     Rect f=w->frame;
@@ -82,13 +88,14 @@ static void window_draw(Canvas c,int slot) {
     }
     int x=f.x+1,y=f.y+CAPTION;
     /* Trim client pixels to the inside of the two rounded bottom corners. The buffer can be smaller
-     * than the window right after a resize; blit stops at its edge and the frame's white shows. */
+     * than the window right after a resize; the copy stops at its edge and the frame's white shows.
+     * A sleeping client has no buffer: the pixels come out of the compressed image. */
     int width=f.w-2,height=f.h-CAPTION-1;
-    blit(c,x,y,w->live.pixels,BOX(0,0,width,height-7));
     static const int inset[]={0,0,1,1,2,3,5};
+    client_blit(c,w,x,y,BOX(0,0,width,height-7));
     for (int i=0;i<7;i++) {
         int j=height-7+i;
-        blit(c,x+inset[i],y+j,w->live.pixels,BOX(inset[i],j,width-2*inset[i],1));
+        client_blit(c,w,x+inset[i],y+j,BOX(inset[i],j,width-2*inset[i],1));
     }
 }
 
@@ -166,8 +173,8 @@ int switch_order(int out[WINDOW_LIMIT]) {
 }
 Rect switch_box(void) {
     int ids[WINDOW_LIMIT],n=switch_order(ids);
-    int w=min_i(desk.back.w-40,max_i(1,n)*132+24);
-    return BOX((desk.back.w-w)/2,(bar_box().y-150)/2,w,150);
+    int w=min_i(desk.screen.w-40,max_i(1,n)*132+24);
+    return BOX((desk.screen.w-w)/2,(bar_box().y-150)/2,w,150);
 }
 static void switcher(Canvas c) {
     Rect b=switch_box();
@@ -183,7 +190,7 @@ static void switcher(Canvas c) {
     }
 }
 Rect snap_rect(int snap) {
-    int h=bar_box().y,w=desk.back.w;
+    int h=bar_box().y,w=desk.screen.w;
     if (snap==1) return BOX(0,0,w/2,h);
     if (snap==2) return BOX(w-w/2,0,w/2,h);
     return BOX(0,0,w,h);
@@ -212,7 +219,7 @@ static Rect bounds(Rect a, Rect b) {
 static long area(Rect r) { return (long)r.w*r.h; }
 
 void paint(Rect damage) {
-    damage=intersection(damage,desk.back.clip);
+    damage=intersection(damage,desk.screen.clip);
     if (!damage.w || !damage.h) return;
     for (int i=0;i<pending_count;i++) {
         Rect u=bounds(pending[i],damage);
@@ -237,10 +244,18 @@ void paint_flush(void) {
     for (int i=0;i<n;i++) compose(pending[i]);
 }
 
-static void compose(Rect damage) {
-    Canvas c=clipped(desk.back,damage);
-    if (!c.clip.w || !c.clip.h) return;
-    fill(c,c.clip,0xc9d6e3);
+/* Every layer of a tile is drawn into a small buffer first and the finished tile is copied to the
+ * screen, so the framebuffer never shows a half-drawn frame and no full-screen copy is kept. The
+ * buffer stays in the processor's cache, which makes the drawing itself cheaper. */
+enum { TILE_PIXELS=8192, TILE_MAX_WIDTH=256 };
+static Color scratch[TILE_PIXELS];
+
+static void compose_tile(Rect t) {
+    /* The tile canvas keeps screen coordinates (its pixels pointer is moved back by the tile origin),
+     * so none of the drawing code needs to know it is not the screen. */
+    Color *origin=(Color *)((uintptr_t)scratch-((uintptr_t)t.y*t.w+t.x)*sizeof(Color));
+    Canvas c={origin,desk.screen.w,desk.screen.h,t.w,t};
+    fill(c,t,0xc9d6e3);
     for (int i=0;i<desk.count;i++) {
         int id=desk.order[i];
         if (!desk.clients[id].hidden) window_draw(c,id);
@@ -251,6 +266,15 @@ static void compose(Rect damage) {
     if (desk.menu) start_menu(c);
     if (desk.ctx.open) context_menu(c);
     if (desk.sw.open) switcher(c);
-    if (intersection(c.clip,cursor_box(desk.mx,desk.my)).w) cursor(c);
-    blit(desk.screen,c.clip.x,c.clip.y,c,c.clip);
+    if (intersection(t,cursor_box(desk.mx,desk.my)).w) cursor(c);
+    blit(desk.screen,t.x,t.y,c,t);
+}
+
+static void compose(Rect damage) {
+    damage=intersection(damage,desk.screen.clip);
+    int tw=min_i(damage.w,TILE_MAX_WIDTH),th=min_i(damage.h,tw ? TILE_PIXELS/tw : 0);
+    if (tw<1 || th<1) return;
+    for (int y=damage.y;y<damage.y+damage.h;y+=th)
+        for (int x=damage.x;x<damage.x+damage.w;x+=tw)
+            compose_tile(intersection(BOX(x,y,tw,th),damage));
 }

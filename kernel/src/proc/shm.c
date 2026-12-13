@@ -59,6 +59,23 @@ int shm_create(struct process *p, uint64_t size) {
     return o->id;
 }
 
+/* Lowest address in the shm region where `pages` pages fit between the current mappings.
+ * Reusing freed ranges keeps the region (and its page tables) from growing forever while windows
+ * repeatedly release and get back their buffers. */
+static uint64_t free_range(struct process *p, uint64_t pages) {
+    uint64_t addr = SHM_USER_BASE;
+    for (bool moved = true; moved;) {
+        moved = false;
+        for (int i = 0; i < MAX_SHM; i++) {
+            struct shm_ref *r = &p->shm[i];
+            if (!r->id || !r->addr) continue;
+            uint64_t start = r->addr, end = r->addr + (r->pages + 1) * PAGE_SIZE;
+            if (addr < end && start < addr + pages * PAGE_SIZE) { addr = end; moved = true; }
+        }
+    }
+    return addr;
+}
+
 int64_t shm_map(struct process *p, int id) {
     struct shm_object *o = find(id);
     if (!o) return -PRIZMA_ENOENT;
@@ -70,15 +87,13 @@ int64_t shm_map(struct process *p, int id) {
         *r = (struct shm_ref){ .id = id };
         o->refs++;
     }
-    if (!p->shm_next) p->shm_next = SHM_USER_BASE;
-    uint64_t addr = p->shm_next;
+    uint64_t addr = free_range(p, o->pages + 1);   /* + one unmapped guard page */
     for (uint64_t i = 0; i < o->pages; i++) {
         if (!vmm_map_in(p->space, addr + i * PAGE_SIZE, o->frames[i], VMM_USER | VMM_WRITE | VMM_NX)) {
             for (uint64_t j = 0; j < i; j++) vmm_unmap_in(p->space, addr + j * PAGE_SIZE);
             return -PRIZMA_ENOMEM;
         }
     }
-    p->shm_next += (o->pages + 1) * PAGE_SIZE; /* one unmapped guard page between objects */
     r->addr = addr;
     r->pages = o->pages;
     return (int64_t)addr;

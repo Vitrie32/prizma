@@ -95,7 +95,7 @@ static void feed(unsigned char byte) {
 }
 
 static void draw(void) {
-    Canvas c=win.surface;
+    Canvas c=window_buffer(&win);
     columns=clamp_i((c.w-32)/CELL,1,COLUMNS); visible=max_i(1,(c.h-20)/LINE_HEIGHT);
     int end_col=col;
     for (const char *p=edit;*p;) {
