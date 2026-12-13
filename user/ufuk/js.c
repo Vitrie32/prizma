@@ -123,11 +123,26 @@ static void rejection_tracker(JSContext *ctx, JSValueConst promise, JSValueConst
     (void)promise;
     JsPage *js = opaque;
     if (is_handled) return;
+    Buf b = {0};
+    buf_str(&b, "Yakalanmamış söz reddi: ");
     const char *s = JS_ToCString(ctx, reason);
-    char line[600];
-    snprintf(line, sizeof(line), "Yakalanmamış söz reddi: %s", s ? s : "?");
-    js_log(js, 3, line);
+    buf_str(&b, s ? s : "?");
     JS_FreeCString(ctx, s);
+    JSValue stack = JS_IsObject(reason) ? JS_GetPropertyStr(ctx, reason, "stack") : JS_UNDEFINED;
+    if (JS_IsString(stack)) {
+        const char *st = JS_ToCString(ctx, stack);
+        int lines = 0;
+        for (const char *p = st ? st : ""; *p && lines < 3; lines++) {
+            const char *e = strchr(p, '\n');
+            buf_str(&b, "\n    ");
+            buf_add(&b, p, e ? (size_t)(e - p) : strlen(p));
+            p = e ? e + 1 : p + strlen(p);
+        }
+        JS_FreeCString(ctx, st);
+    }
+    JS_FreeValue(ctx, stack);
+    js_log(js, 3, b.data ? b.data : "?");
+    free(b.data);
 }
 
 /* ---------------------------------------------------------------- fetching text for scripts */

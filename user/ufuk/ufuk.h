@@ -119,7 +119,12 @@ char *html_decode_entities(const char *s, size_t len, bool in_attribute);
 /* ---------------------------------------------------------------- CSS */
 
 enum Display { DSP_NONE, DSP_INLINE, DSP_BLOCK, DSP_INLINE_BLOCK, DSP_LIST_ITEM, DSP_TABLE, DSP_TABLE_ROW_GROUP,
-               DSP_TABLE_ROW, DSP_TABLE_CELL, DSP_TABLE_CAPTION, DSP_TABLE_COLUMN };
+               DSP_TABLE_ROW, DSP_TABLE_CELL, DSP_TABLE_CAPTION, DSP_TABLE_COLUMN, DSP_FLEX, DSP_INLINE_FLEX };
+enum Position { POS_STATIC, POS_RELATIVE, POS_ABSOLUTE, POS_FIXED };
+enum Float { FL_NONE, FL_LEFT, FL_RIGHT };
+enum FlexDir { FD_ROW, FD_ROW_REVERSE, FD_COLUMN, FD_COLUMN_REVERSE };
+enum FlexAlign { FA_AUTO, FA_STRETCH, FA_START, FA_END, FA_CENTER, FA_BASELINE, FA_BETWEEN, FA_AROUND, FA_EVENLY };
+enum PaintKind { PK_UNSET, PK_NONE, PK_COLOR };
 enum Align { A_LEFT, A_CENTER, A_RIGHT, A_JUSTIFY };
 enum WhiteSpace { WS_NORMAL, WS_NOWRAP, WS_PRE, WS_PRE_WRAP, WS_PRE_LINE };
 enum ListStyle { LS_NONE, LS_DISC, LS_CIRCLE, LS_SQUARE, LS_DECIMAL, LS_LOWER_ALPHA, LS_UPPER_ALPHA,
@@ -132,8 +137,12 @@ typedef struct { float v; uint8_t kind; } Len;
 
 struct Style {
     uint8_t display, text_align, white_space, list_style, valign;
-    uint8_t italic, bold, monospace, underline, strike, hidden, has_bg, collapse, flex_row;
-    uint8_t border_style[4], fixed, uppercase, lowercase;
+    uint8_t italic, bold, monospace, underline, strike, hidden, has_bg, collapse;
+    uint8_t border_style[4], uppercase, lowercase;
+    uint8_t position, float_, clear;                  /* Position, Float, bit 1 = left, bit 2 = right */
+    uint8_t box_sizing_border, bg_set, border_set;    /* the author styled the background or border: controls respect it */
+    uint8_t flex_dir, flex_wrap, justify, align_items, align_self;
+    uint8_t fill_kind, stroke_kind;                    /* PaintKind, for inline svg */
     uint32_t color, bg;
     uint32_t border_color[4];
     float font_size;            /* px */
@@ -146,6 +155,17 @@ struct Style {
     Len text_indent;
     int spacing;                /* table cell spacing, px */
     uint8_t overflow_hidden;
+    Len inset[4];               /* top, right, bottom, left of positioned boxes */
+    Len max_height;
+    int z_index;
+    float flex_grow, flex_shrink;
+    Len flex_basis;
+    int order, row_gap, col_gap;
+    uint32_t fill, stroke;
+    float stroke_w;
+    const char *bg_url;         /* background-image url, interned (never freed), NULL for none */
+    Len bg_pos[2], bg_size[2];  /* background-position x, y; background-size w, h */
+    uint8_t bg_repeat, bg_size_mode; /* 0 repeat, 1 repeat-x, 2 repeat-y, 3 no-repeat; 1 cover, 2 contain */
 };
 #define COLOR_CURRENT 0x40000000u
 #define COLOR_TRANSPARENT 0x80000000u
@@ -174,6 +194,7 @@ void css_selectors_free(SelectorList *l);
 typedef struct Image {
     char *url;
     int w, h;
+    int nw, nh;                 /* natural size when the pixels are a scaled-up raster of a vector image, else 0 */
     uint32_t *px;               /* 0xAARRGGBB, straight alpha; NULL while loading or if it failed */
     bool failed, requested;
     uint32_t *scaled; int sw, sh;
@@ -182,6 +203,15 @@ typedef struct Image {
 bool image_decode(Image *img, const void *data, size_t len);
 void image_free(Image *img);
 void image_draw(Canvas c, Image *img, Rect dest);
+
+/* ---------------------------------------------------------------- inline svg */
+
+/* Draws the <svg> element svg into r (device pixels); color is the CSS color for currentColor. */
+void svg_paint(Canvas c, const Node *svg, Rect r, uint32_t color);
+/* Natural size from the viewBox, 0 if there is none. */
+void svg_viewbox(const Node *svg, float *w, float *h);
+/* Rasterizes an SVG file (an <img src> or background) into img; false if data is not SVG. */
+bool svg_decode(Image *img, const void *data, size_t len);
 
 /* ---------------------------------------------------------------- web fonts */
 
@@ -199,7 +229,7 @@ int webfont_draw(Canvas c, int x, int baseline, int font, Color color, const cha
 
 /* ---------------------------------------------------------------- layout */
 
-enum BoxKind { BK_BLOCK, BK_LINE, BK_TEXT, BK_IMAGE, BK_CONTROL, BK_DECO };
+enum BoxKind { BK_BLOCK, BK_LINE, BK_TEXT, BK_IMAGE, BK_CONTROL, BK_DECO, BK_SVG };
 
 struct Box {
     uint8_t kind;
@@ -214,6 +244,7 @@ struct Box {
     int font, baseline;         /* BK_TEXT: web font and baseline offset from y */
     Node *link;                 /* nearest <a href> ancestor */
     Image *image;               /* BK_IMAGE */
+    Image *bg_image;            /* background-image of a block or control */
     int list_index;             /* list item ordinal */
     uint32_t color;
 };

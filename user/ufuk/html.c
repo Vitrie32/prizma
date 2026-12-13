@@ -507,6 +507,11 @@ static void tokenize(Parser *p, const char *s, size_t len) {
             if (!n) { text = s; continue; }
             int t = n->tag;
             Node *placed = start_element(p, n);
+            if (self_close && placed && !dom_is_void(t)) { /* foreign content (svg) honours <x/> */
+                bool in_svg = false;
+                for (Node *a = placed; a; a = a->parent) if (a->type == NODE_ELEMENT && a->tag == TAG_SVG) { in_svg = true; break; }
+                if (in_svg && p->sp > 0 && current(p) == placed) p->sp--;
+            }
             if (placed && (t == TAG_SCRIPT || t == TAG_STYLE || t == TAG_TEXTAREA || t == TAG_TITLE || t == TAG_IFRAME)) {
                 /* Raw text up to the matching end tag; title and textarea still decode references. */
                 size_t nl = strlen(lname);

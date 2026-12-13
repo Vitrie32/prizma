@@ -67,7 +67,7 @@ BEARSSL_LIB := $(USER_BUILD)/libbearssl.a
 ROOT_INPUTS := $(shell find user/root)
 
 # ---- Ufuk (Skyline) web browser: engine library in user/ufuk, window in user/bin/ufuk.c ----
-UFUK_OBJ := $(addprefix $(USER_BUILD)/ufuk/,$(addsuffix .o,dom html css layout paint page image webfont js jsnative jsio))
+UFUK_OBJ := $(addprefix $(USER_BUILD)/ufuk/,$(addsuffix .o,dom html css layout paint page image svg webfont js jsnative jsio))
 UFUK_QJS_FLAGS := -isystem user/third_party/quickjs -DCONFIG_VERSION='"$(shell cat user/third_party/quickjs/VERSION)"'
 $(USER_BUILD)/ufuk/js.o $(USER_BUILD)/ufuk/jsnative.o: private USER_CFLAGS += $(UFUK_QJS_FLAGS)
 UFUK_LIB := $(USER_BUILD)/libufuk.a

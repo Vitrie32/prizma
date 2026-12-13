@@ -25,7 +25,15 @@
     X(WHITE_SPACE,"white-space") X(LIST_STYLE,"list-style") X(LIST_STYLE_TYPE,"list-style-type") \
     X(VALIGN,"vertical-align") X(VISIBILITY,"visibility") X(BORDER_COLLAPSE,"border-collapse") \
     X(BORDER_RADIUS,"border-radius") X(BORDER_SPACING,"border-spacing") X(POSITION,"position") \
-    X(LEFT,"left") X(FLEX_DIRECTION,"flex-direction") X(OVERFLOW,"overflow")
+    X(INSET0,"top") X(INSET1,"right") X(INSET2,"bottom") X(INSET3,"left") X(INSET,"inset") X(FLEX_DIRECTION,"flex-direction") \
+    X(OVERFLOW,"overflow") X(OVERFLOW_X,"overflow-x") X(OVERFLOW_Y,"overflow-y") X(FLOAT,"float") X(CLEAR,"clear") X(Z_INDEX,"z-index") \
+    X(BOX_SIZING,"box-sizing") X(MAX_HEIGHT,"max-height") X(FLEX,"flex") X(FLEX_GROW,"flex-grow") X(FLEX_SHRINK,"flex-shrink") \
+    X(FLEX_BASIS,"flex-basis") X(FLEX_WRAP,"flex-wrap") X(FLEX_FLOW,"flex-flow") X(JUSTIFY,"justify-content") X(ALIGN_ITEMS,"align-items") \
+    X(ALIGN_SELF,"align-self") X(GAP,"gap") X(ROW_GAP,"row-gap") X(COLUMN_GAP,"column-gap") X(ORDER,"order") X(FILL,"fill") \
+    X(STROKE,"stroke") X(STROKE_WIDTH,"stroke-width") X(MARGIN_INLINE,"margin-inline") X(MARGIN_BLOCK,"margin-block") \
+    X(PADDING_INLINE,"padding-inline") X(PADDING_BLOCK,"padding-block") X(MARGIN_IS,"margin-inline-start") X(MARGIN_IE,"margin-inline-end") \
+    X(PADDING_IS,"padding-inline-start") X(PADDING_IE,"padding-inline-end") X(MARGIN_BS,"margin-block-start") X(MARGIN_BE,"margin-block-end") \
+    X(PADDING_BS,"padding-block-start") X(PADDING_BE,"padding-block-end") X(BACKGROUND_IMAGE,"background-image") X(BG_POSITION,"background-position") X(BG_REPEAT,"background-repeat") X(BG_SIZE,"background-size")
 
 enum Prop {
     P_NONE = 0,
@@ -798,6 +806,9 @@ static const Style initial_style = {
     .border_w = {3, 3, 3, 3},
     .border_color = {COLOR_CURRENT, COLOR_CURRENT, COLOR_CURRENT, COLOR_CURRENT},
     .text_indent = {0, L_PX}, .spacing = 2, .list_style = LS_DISC, .valign = VA_BASELINE,
+    .inset = {{0, L_AUTO}, {0, L_AUTO}, {0, L_AUTO}, {0, L_AUTO}}, .max_height = {0, L_AUTO},
+    .flex_shrink = 1, .flex_basis = {0, L_AUTO}, .stroke_w = 1,
+    .bg_pos = {{0, L_PCT}, {0, L_PCT}}, .bg_size = {{0, L_AUTO}, {0, L_AUTO}},
 };
 const Style *css_default_style(void) { return &initial_style; }
 
@@ -811,6 +822,8 @@ static void style_init(Style *st, const Style *parent) {
     st->strike = parent->strike; st->hidden = parent->hidden; st->uppercase = parent->uppercase;
     st->lowercase = parent->lowercase; st->collapse = parent->collapse; st->spacing = parent->spacing;
     st->text_indent = parent->text_indent;
+    st->fill = parent->fill; st->fill_kind = parent->fill_kind; st->stroke = parent->stroke; st->stroke_kind = parent->stroke_kind;
+    st->stroke_w = parent->stroke_w;
 }
 
 static void set_color(uint32_t *dst, const char *tok, uint32_t current) {
@@ -925,16 +938,94 @@ static void apply_margin_like(Len *dst, const char *v, float em, bool allow_auto
     for (int s = 0; s < 4; s++) dst[s] = out[side_index(n, s)];
 }
 
-static void apply_background(Style *st, const char *v) {
+/* Interned strings for background urls: styles are plain structs that are copied freely, so they
+ * point at a small table that lives for the whole run. */
+static const char *intern_url(const char *s) {
+    enum { MAX_URLS = 512 };
+    static char *table[MAX_URLS];
+    static int count;
+    for (int i = 0; i < count; i++) if (!strcmp(table[i], s)) return table[i];
+    if (count == MAX_URLS) return NULL;
+    char *d = uf_strdup(s);
+    if (!d) return NULL;
+    return table[count++] = d;
+}
+
+static const char *bg_url_of(const char *tok) {
+    if (uf_strncasecmp(tok, "url(", 4)) return NULL;
+    const char *p = uf_skip_space(tok + 4);
+    char q = *p == '"' || *p == '\'' ? *p++ : 0;
+    char buf[512];
+    size_t n = 0;
+    while (*p && n + 1 < sizeof(buf) && ((q && *p != q) || (!q && *p != ')' && !uf_space(*p)))) buf[n++] = *p++;
+    buf[n] = 0;
+    return n && strncmp(buf, "data:", 5) ? intern_url(buf) : NULL;
+}
+
+static bool bg_pos_value(const char *t, Len *out) {
+    if (!uf_strcasecmp(t, "left") || !uf_strcasecmp(t, "top")) { *out = (Len){0, L_PCT}; return true; }
+    if (!uf_strcasecmp(t, "center")) { *out = (Len){50, L_PCT}; return true; }
+    if (!uf_strcasecmp(t, "right") || !uf_strcasecmp(t, "bottom")) { *out = (Len){100, L_PCT}; return true; }
+    return parse_len(t, 16, out) && out->kind != L_AUTO;
+}
+
+static void bg_position(Style *st, char toks[][96], int n) {
+    if (n < 1) return;
+    int xi = 0, yi = n > 1 ? 1 : -1;
+    if (n > 1 && (!uf_strcasecmp(toks[0], "top") || !uf_strcasecmp(toks[0], "bottom") || !uf_strcasecmp(toks[1], "left") || !uf_strcasecmp(toks[1], "right"))) { xi = 1; yi = 0; }
+    if (!uf_strcasecmp(toks[0], "top") || !uf_strcasecmp(toks[0], "bottom")) { if (n == 1) { xi = -1; yi = 0; } }
+    Len l;
+    st->bg_pos[0] = (Len){50, L_PCT}; st->bg_pos[1] = (Len){50, L_PCT};
+    if (xi >= 0 && bg_pos_value(toks[xi], &l)) st->bg_pos[0] = l;
+    if (yi >= 0 && bg_pos_value(toks[yi], &l)) st->bg_pos[1] = l;
+}
+
+static void bg_size(Style *st, const char *v) {
+    st->bg_size_mode = 0; st->bg_size[0] = st->bg_size[1] = (Len){0, L_AUTO};
+    if (!uf_strcasecmp(v, "cover")) { st->bg_size_mode = 1; return; }
+    if (!uf_strcasecmp(v, "contain")) { st->bg_size_mode = 2; return; }
     char tok[96];
+    Len l;
+    v = next_token(v, tok, sizeof(tok));
+    if (parse_len(tok, 16, &l)) st->bg_size[0] = l;
+    next_token(v, tok, sizeof(tok));
+    if (tok[0] && parse_len(tok, 16, &l)) st->bg_size[1] = l;
+    else st->bg_size[1] = st->bg_size[0].kind == L_AUTO ? st->bg_size[0] : (Len){0, L_AUTO};
+}
+
+static void bg_repeat(Style *st, const char *v) {
+    st->bg_repeat = !strncmp(v, "repeat-x", 8) ? 1 : !strncmp(v, "repeat-y", 8) ? 2 : !strncmp(v, "no-repeat", 9) ? 3 : 0;
+}
+
+static void apply_background(Style *st, const char *v) {
+    char tok[512], pos[4][96];
+    int npos = 0;
+    bool in_size = false;
     st->has_bg = 0;
+    st->bg_url = NULL;
+    st->bg_pos[0] = st->bg_pos[1] = (Len){0, L_PCT};
+    st->bg_repeat = 0; st->bg_size_mode = 0; st->bg_size[0] = st->bg_size[1] = (Len){0, L_AUTO};
     while ((v = next_token(v, tok, sizeof(tok)), tok[0])) {
+        const char *u = bg_url_of(tok);
+        if (u) { st->bg_url = u; continue; }
+        if (!strcmp(tok, "/")) { in_size = true; continue; }
+        if (in_size) { bg_size(st, tok); in_size = false; continue; }
+        if (!strncmp(tok, "repeat", 6) || !strncmp(tok, "no-repeat", 9)) { bg_repeat(st, tok); continue; }
+        if (!uf_strncasecmp(tok, "linear-gradient", 15) || !uf_strncasecmp(tok, "radial-gradient", 15) || !uf_strcasecmp(tok, "none")) continue;
+        if (npos < 4 && !uf_prefix_i(tok, "rgb") && !uf_prefix_i(tok, "hsl") && tok[0] != '#' && bg_pos_value(tok, &(Len){0})) {
+            bool kw = !uf_strcasecmp(tok, "left") || !uf_strcasecmp(tok, "right") || !uf_strcasecmp(tok, "top") || !uf_strcasecmp(tok, "bottom") || !uf_strcasecmp(tok, "center");
+            if (kw || uf_digit(tok[0]) || tok[0] == '-' || tok[0] == '.') {
+                if (strlen(tok) < 96) { memcpy(pos[npos], tok, strlen(tok) + 1); npos++; }
+                continue;
+            }
+        }
         bool ok;
         uint32_t c = css_parse_color(tok, strlen(tok), &ok);
         if (!ok || c == COLOR_TRANSPARENT) continue;
         st->bg = c == COLOR_CURRENT ? st->color : c;
         st->has_bg = 1;
     }
+    if (npos) bg_position(st, pos, npos > 2 ? 2 : npos);
 }
 
 static void set_display(Style *st, const char *v) {
@@ -944,11 +1035,10 @@ static void set_display(Style *st, const char *v) {
         {"table-header-group", DSP_TABLE_ROW_GROUP}, {"table-footer-group", DSP_TABLE_ROW_GROUP}, {"table-row", DSP_TABLE_ROW},
         {"table-cell", DSP_TABLE_CELL}, {"table-caption", DSP_TABLE_CAPTION}, {"table-column", DSP_NONE},
         {"table-column-group", DSP_NONE}, {"grid", DSP_BLOCK}, {"flow-root", DSP_BLOCK}, {"contents", DSP_INLINE},
-        {"flex", DSP_BLOCK}, {"inline-flex", DSP_INLINE_BLOCK}, {"inline-grid", DSP_INLINE_BLOCK}};
+        {"flex", DSP_FLEX}, {"inline-flex", DSP_INLINE_FLEX}, {"inline-grid", DSP_INLINE_BLOCK}};
     for (size_t i = 0; i < sizeof(map) / sizeof(*map); i++)
         if (!uf_strcasecmp(v, map[i].k)) {
             st->display = map[i].d;
-            st->flex_row = !uf_strcasecmp(v, "flex") || !uf_strcasecmp(v, "inline-flex");
             return;
         }
 }
@@ -974,6 +1064,18 @@ static void inherit_prop(Style *st, const Style *par, int prop) {
     }
 }
 
+static uint8_t flex_align(const char *v) {
+    if (!strncmp(v, "stretch", 7) || !strncmp(v, "normal", 6)) return FA_STRETCH;
+    if (!strncmp(v, "center", 6)) return FA_CENTER;
+    if (!strncmp(v, "flex-start", 10) || !strncmp(v, "start", 5) || !strncmp(v, "left", 4) || !strncmp(v, "self-start", 10)) return FA_START;
+    if (!strncmp(v, "flex-end", 8) || !strncmp(v, "end", 3) || !strncmp(v, "right", 5) || !strncmp(v, "self-end", 8)) return FA_END;
+    if (!strncmp(v, "baseline", 8)) return FA_BASELINE;
+    if (!strncmp(v, "space-between", 13)) return FA_BETWEEN;
+    if (!strncmp(v, "space-around", 12)) return FA_AROUND;
+    if (!strncmp(v, "space-evenly", 12)) return FA_EVENLY;
+    return FA_AUTO;
+}
+
 /* fonts_pass: only font-size and the font shorthand; the second pass sees the final font size for em units. */
 static void apply_decl(Style *st, const Style *par, const Decl *d, bool fonts_pass) {
     const char *v = d->value;
@@ -989,12 +1091,13 @@ static void apply_decl(Style *st, const Style *par, const Decl *d, bool fonts_pa
     case P_DISPLAY: set_display(st, v); break;
     case P_COLOR: set_color(&st->color, v, st->color); break;
     case P_BG_COLOR: {
+        st->bg_set = 1;
         bool ok;
         uint32_t c = css_parse_color(v, strlen(v), &ok);
         if (ok) { st->has_bg = c != COLOR_TRANSPARENT; st->bg = c == COLOR_CURRENT ? st->color : c; }
         break;
     }
-    case P_BACKGROUND: apply_background(st, v); break;
+    case P_BACKGROUND: st->bg_set = 1; apply_background(st, v); break;
     case P_FONT_SIZE: set_font_size(st, par, v); break;
     case P_FONT_WEIGHT: {
         if (!uf_strcasecmp(v, "bold") || !uf_strcasecmp(v, "bolder")) st->bold = 1;
@@ -1051,7 +1154,7 @@ static void apply_decl(Style *st, const Style *par, const Decl *d, bool fonts_pa
     case P_PADDING0: case P_PADDING1: case P_PADDING2: case P_PADDING3:
         if (parse_len(v, em, &l) && l.kind != L_AUTO) st->padding[prop - P_PADDING0] = l;
         break;
-    case P_BORDER: apply_border_shorthand(st, v, 15); break;
+    case P_BORDER: st->border_set = 1; apply_border_shorthand(st, v, 15); break;
     case P_BORDER_SIDE0: case P_BORDER_SIDE1: case P_BORDER_SIDE2: case P_BORDER_SIDE3:
         apply_border_shorthand(st, v, 1 << (prop - P_BORDER_SIDE0)); break;
     case P_BORDER_WIDTH: case P_BORDER_STYLE: case P_BORDER_COLOR: {
@@ -1107,10 +1210,109 @@ static void apply_decl(Style *st, const Style *par, const Decl *d, bool fonts_pa
         break;
     }
     case P_BORDER_SPACING: next_token(v, tok, sizeof(tok)); if (parse_len(tok, em, &l) && l.kind == L_PX) st->spacing = (int)l.v; break;
-    case P_POSITION: st->fixed = !uf_strcasecmp(v, "fixed"); break;
-    case P_LEFT: if (parse_len(v, em, &l) && l.kind == L_PX && l.v <= -500) st->display = DSP_NONE; break;
-    case P_FLEX_DIRECTION: st->flex_row = !!strncmp(v, "column", 6) && st->flex_row; break;
-    case P_OVERFLOW: st->overflow_hidden = !uf_strcasecmp(v, "hidden") || !uf_strcasecmp(v, "clip"); break;
+    case P_POSITION:
+        st->position = !uf_strcasecmp(v, "relative") || !uf_strcasecmp(v, "sticky") ? POS_RELATIVE : !uf_strcasecmp(v, "absolute") ? POS_ABSOLUTE :
+                       !uf_strcasecmp(v, "fixed") ? POS_FIXED : POS_STATIC;
+        break;
+    case P_INSET0: case P_INSET1: case P_INSET2: case P_INSET3: if (parse_len(v, em, &l)) st->inset[prop - P_INSET0] = l; break;
+    case P_INSET: apply_margin_like(st->inset, v, em, true); break;
+    case P_FLEX_DIRECTION:
+        st->flex_dir = !strncmp(v, "column-reverse", 14) ? FD_COLUMN_REVERSE : !strncmp(v, "column", 6) ? FD_COLUMN : !strncmp(v, "row-reverse", 11) ? FD_ROW_REVERSE : FD_ROW;
+        break;
+    case P_FLEX_WRAP: st->flex_wrap = strncmp(v, "nowrap", 6) != 0 && strncmp(v, "initial", 7) != 0; break;
+    case P_FLEX_FLOW: {
+        const char *p = v;
+        while ((p = next_token(p, tok, sizeof(tok)), tok[0])) {
+            if (!strncmp(tok, "column-reverse", 14)) st->flex_dir = FD_COLUMN_REVERSE;
+            else if (!strncmp(tok, "column", 6)) st->flex_dir = FD_COLUMN;
+            else if (!strncmp(tok, "row-reverse", 11)) st->flex_dir = FD_ROW_REVERSE;
+            else if (!strncmp(tok, "row", 3)) st->flex_dir = FD_ROW;
+            else st->flex_wrap = strncmp(tok, "nowrap", 6) != 0;
+        }
+        break;
+    }
+    case P_JUSTIFY: st->justify = flex_align(v); break;
+    case P_ALIGN_ITEMS: st->align_items = flex_align(v); break;
+    case P_ALIGN_SELF: st->align_self = flex_align(v); break;
+    case P_FLEX_GROW: { const char *q = v; bool ok; float g = parse_number(&q, &ok); if (ok) st->flex_grow = g; break; }
+    case P_FLEX_SHRINK: { const char *q = v; bool ok; float g = parse_number(&q, &ok); if (ok) st->flex_shrink = g; break; }
+    case P_FLEX_BASIS: if (parse_len(v, em, &l)) st->flex_basis = l; break;
+    case P_FLEX: {
+        /* none | auto | <grow> [<shrink>] [<basis>] */
+        if (!uf_strcasecmp(v, "none")) { st->flex_grow = 0; st->flex_shrink = 0; st->flex_basis.kind = L_AUTO; break; }
+        if (!uf_strcasecmp(v, "auto")) { st->flex_grow = 1; st->flex_shrink = 1; st->flex_basis.kind = L_AUTO; break; }
+        const char *p = v;
+        int numbers = 0;
+        st->flex_grow = 1; st->flex_shrink = 1; st->flex_basis = (Len){0, L_PX}; /* a bare number: basis 0 */
+        while ((p = next_token(p, tok, sizeof(tok)), tok[0])) {
+            bool ok;
+            const char *q = tok;
+            float num = parse_number(&q, &ok);
+            if (ok && !*q) { if (numbers == 0) st->flex_grow = num; else st->flex_shrink = num; numbers++; }
+            else if (parse_len(tok, em, &l)) st->flex_basis = l;
+        }
+        break;
+    }
+    case P_GAP: {
+        char t2[4][64];
+        int n = box_values(v, t2);
+        Len a;
+        if (n && parse_len(t2[0], em, &a) && a.kind == L_PX) { st->row_gap = (int)a.v; st->col_gap = (int)a.v; }
+        if (n > 1 && parse_len(t2[1], em, &a) && a.kind == L_PX) st->col_gap = (int)a.v;
+        break;
+    }
+    case P_ROW_GAP: if (parse_len(v, em, &l) && l.kind == L_PX) st->row_gap = (int)l.v; break;
+    case P_COLUMN_GAP: if (parse_len(v, em, &l) && l.kind == L_PX) st->col_gap = (int)l.v; break;
+    case P_ORDER: st->order = atoi(v); break;
+    case P_FLOAT: st->float_ = !uf_strcasecmp(v, "left") || !uf_strcasecmp(v, "inline-start") ? FL_LEFT : !uf_strcasecmp(v, "right") || !uf_strcasecmp(v, "inline-end") ? FL_RIGHT : FL_NONE; break;
+    case P_CLEAR: st->clear = !uf_strcasecmp(v, "both") ? 3 : !uf_strcasecmp(v, "left") ? 1 : !uf_strcasecmp(v, "right") ? 2 : 0; break;
+    case P_Z_INDEX: st->z_index = atoi(v); break;
+    case P_BOX_SIZING: st->box_sizing_border = !uf_strcasecmp(v, "border-box"); break;
+    case P_MAX_HEIGHT: if (parse_len(v, em, &l)) st->max_height = l; else if (!uf_strcasecmp(v, "none")) st->max_height.kind = L_AUTO; break;
+    case P_OVERFLOW: case P_OVERFLOW_X: case P_OVERFLOW_Y:
+        if (prop == P_OVERFLOW_X) break;
+        st->overflow_hidden = !uf_strcasecmp(v, "hidden") || !uf_strcasecmp(v, "clip") || strstr(v, "hidden") != NULL;
+        break;
+    case P_FILL: case P_STROKE: {
+        uint8_t *kind = prop == P_FILL ? &st->fill_kind : &st->stroke_kind;
+        uint32_t *dst = prop == P_FILL ? &st->fill : &st->stroke;
+        bool ok;
+        uint32_t col = css_parse_color(v, strlen(v), &ok);
+        if (!uf_strcasecmp(v, "none")) *kind = PK_NONE;
+        else if (ok) { *kind = PK_COLOR; *dst = col == COLOR_CURRENT ? st->color : col; }
+        else if (!strncmp(v, "url(", 4)) { *kind = PK_COLOR; *dst = 0x808080; } /* gradients and patterns: a middle grey beats nothing */
+        break;
+    }
+    case P_STROKE_WIDTH: {
+        const char *q = v;
+        bool ok;
+        float f = parse_number(&q, &ok);
+        if (ok && !*q) st->stroke_w = f; /* a bare number is user units, one px each */
+        else if (parse_len(v, em, &l) && l.kind == L_PX) st->stroke_w = l.v;
+        break;
+    }
+    case P_MARGIN_INLINE: case P_PADDING_INLINE: case P_MARGIN_BLOCK: case P_PADDING_BLOCK: {
+        char t2[4][64];
+        int n = box_values(v, t2);
+        Len a, b;
+        if (n && parse_len(t2[0], em, &a)) {
+            b = n > 1 && parse_len(t2[1], em, &b) ? b : a;
+            Len *d = prop == P_MARGIN_INLINE || prop == P_MARGIN_BLOCK ? st->margin : st->padding;
+            int s1 = prop == P_MARGIN_INLINE || prop == P_PADDING_INLINE ? S_LEFT : S_TOP, s2 = s1 == S_LEFT ? S_RIGHT : S_BOTTOM;
+            d[s1] = a; d[s2] = b;
+        }
+        break;
+    }
+    case P_MARGIN_IS: case P_MARGIN_IE: case P_MARGIN_BS: case P_MARGIN_BE:
+        if (parse_len(v, em, &l)) st->margin[prop == P_MARGIN_IS ? S_LEFT : prop == P_MARGIN_IE ? S_RIGHT : prop == P_MARGIN_BS ? S_TOP : S_BOTTOM] = l;
+        break;
+    case P_PADDING_IS: case P_PADDING_IE: case P_PADDING_BS: case P_PADDING_BE:
+        if (parse_len(v, em, &l) && l.kind != L_AUTO) st->padding[prop == P_PADDING_IS ? S_LEFT : prop == P_PADDING_IE ? S_RIGHT : prop == P_PADDING_BS ? S_TOP : S_BOTTOM] = l;
+        break;
+    case P_BACKGROUND_IMAGE: { st->bg_set = 1; char big[512]; next_token(v, big, sizeof(big)); st->bg_url = bg_url_of(big); break; }
+    case P_BG_POSITION: { char pos[2][96]; int n = 0; const char *q = v; while (n < 2 && (q = next_token(q, pos[n], 96), pos[n][0])) n++; bg_position(st, pos, n); break; }
+    case P_BG_REPEAT: bg_repeat(st, v); break;
+    case P_BG_SIZE: bg_size(st, v); break;
     default: break;
     }
 }
@@ -1120,7 +1322,7 @@ static void apply_decl(Style *st, const Style *par, const Decl *d, bool fonts_pa
 static const char ua_css[] =
     "html,body,div,p,ul,ol,dl,dd,dt,blockquote,pre,form,fieldset,address,article,aside,section,nav,header,footer,"
     "main,figure,figcaption,h1,h2,h3,h4,h5,h6,hr,center,details,summary,dialog,legend{display:block}"
-    "head,script,style,title,meta,link,base,template,iframe,svg,canvas,video,audio,object,embed,param,source,track,"
+    "head,script,style,title,meta,link,base,template,iframe,canvas,video,audio,object,embed,param,source,track,"
     "datalist,area,map,noembed,option{display:none}"
     "body{margin:8px}"
     "h1{font-size:2em;margin:.67em 0;font-weight:bold}h2{font-size:1.5em;margin:.83em 0;font-weight:bold}"
@@ -1142,7 +1344,7 @@ static const char ua_css[] =
     "tr{display:table-row}thead,tbody,tfoot{display:table-row-group}"
     "td,th{display:table-cell;padding:1px;vertical-align:top}th{text-align:center}"
     "caption{display:table-caption;text-align:center}col,colgroup{display:none}"
-    "img{display:inline}"
+    "img,svg{display:inline-block}svg:not(:root){overflow:hidden}"
     "input,button,select,textarea{display:inline-block}"
     "button{padding:5px 14px;border:1px solid #8a8a8a;background-color:#efefef;border-radius:4px;text-align:center}"
     "fieldset{margin:0 2px;padding:.35em .75em .625em;border:1px solid #c0c0c0}"
@@ -1184,11 +1386,14 @@ static void presentational(Node *n, Buf *b) {
     if ((v = dom_get_attr(n, "bgcolor")) && (tag == TAG_BODY || tag == TAG_TABLE || tag == TAG_TR || tag == TAG_TD || tag == TAG_TH))
         PUT("background-color:%s%s;", v[0] != '#' && uf_hex(v[0]) >= 0 && strlen(v) == 6 ? "#" : "", v);
     if ((v = dom_get_attr(n, "text")) && tag == TAG_BODY) PUT("color:%s%s;", strlen(v) == 6 && v[0] != '#' ? "#" : "", v);
-    if ((v = dom_get_attr(n, "width")) && (tag == TAG_TABLE || tag == TAG_TD || tag == TAG_TH || tag == TAG_IMG || tag == TAG_HR || tag == TAG_COL)) {
+    if ((v = dom_get_attr(n, "fill"))) PUT("fill:%.60s;", v);
+    if ((v = dom_get_attr(n, "stroke"))) PUT("stroke:%.60s;", v);
+    if ((v = dom_get_attr(n, "stroke-width"))) PUT("stroke-width:%.20s;", v);
+    if ((v = dom_get_attr(n, "width")) && (tag == TAG_TABLE || tag == TAG_TD || tag == TAG_TH || tag == TAG_IMG || tag == TAG_SVG || tag == TAG_HR || tag == TAG_COL)) {
         int w = atoi(v);
         if (w > 0) PUT("width:%d%s;", w, strchr(v, '%') ? "%" : "px");
     }
-    if ((v = dom_get_attr(n, "height")) && (tag == TAG_TABLE || tag == TAG_TD || tag == TAG_TH || tag == TAG_IMG)) {
+    if ((v = dom_get_attr(n, "height")) && (tag == TAG_TABLE || tag == TAG_TD || tag == TAG_TH || tag == TAG_IMG || tag == TAG_SVG)) {
         int h = atoi(v);
         if (h > 0 && !strchr(v, '%')) PUT("height:%dpx;", h);
     }
@@ -1226,16 +1431,25 @@ static void presentational(Node *n, Buf *b) {
 
 static void finish_style(Style *st, const Style *par) {
     for (int i = 0; i < 4; i++) if (st->border_style[i] == BS_NONE) st->border_w[i] = 0;
-    if (st->fixed) st->display = DSP_NONE;
     if (st->overflow_hidden && st->width.kind == L_PX && st->width.v <= 1 && st->height.kind == L_PX && st->height.v <= 1)
         st->display = DSP_NONE; /* "visually hidden" accessibility text */
-    if (par && par->flex_row && (st->display == DSP_BLOCK || st->display == DSP_LIST_ITEM)) {
-        st->display = DSP_INLINE_BLOCK; /* flex items sit side by side and start at the top */
-        st->valign = VA_TOP;
+    if (st->position >= POS_ABSOLUTE) {
+        if (st->inset[S_LEFT].kind == L_PX && st->inset[S_LEFT].v <= -500) st->display = DSP_NONE; /* off-screen text trick */
+        st->float_ = FL_NONE;
+        if (st->display == DSP_INLINE || st->display == DSP_INLINE_BLOCK || st->display == DSP_LIST_ITEM) st->display = DSP_BLOCK;
+        else if (st->display == DSP_INLINE_FLEX) st->display = DSP_FLEX;
+    }
+    if (st->float_ && st->display != DSP_NONE) {
+        if (st->display == DSP_INLINE || st->display == DSP_INLINE_BLOCK) st->display = DSP_BLOCK;
+        else if (st->display == DSP_INLINE_FLEX) st->display = DSP_FLEX;
+    }
+    /* A flex item is blockified; its alignment inside the line comes from the container. */
+    if (par && (par->display == DSP_FLEX || par->display == DSP_INLINE_FLEX) && st->position < POS_ABSOLUTE) {
+        st->float_ = FL_NONE;
+        if (st->display == DSP_INLINE || st->display == DSP_INLINE_BLOCK) st->display = DSP_BLOCK;
+        else if (st->display == DSP_INLINE_FLEX) st->display = DSP_FLEX;
     }
     if (st->display == DSP_LIST_ITEM && !st->list_style) st->list_style = LS_NONE;
-    /* The flag only matters for the element that declared the container. */
-    if (st->display != DSP_BLOCK && st->display != DSP_INLINE_BLOCK) st->flex_row = 0;
 }
 
 /* Cascade for one element. Kept apart from resolve_node so its scratch arrays do not pile up on the

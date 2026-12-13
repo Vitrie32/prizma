@@ -6,7 +6,21 @@
 #include "util.h"
 
 /* depth bounds recursion: the user stack is small, and a hostile page can nest boxes without end */
-static struct { Page *page; Arena *arena; int gen; int depth; } L;
+typedef struct { int x, y, w, h; bool left; } FloatRect;
+typedef struct { FloatRect *v; int n, cap; } FloatList;
+typedef struct PendingAbs { Node *node; int sx, sy; struct PendingAbs *next; } PendingAbs;
+/* A positioned box that absolutely positioned descendants are placed against once its size is known. */
+typedef struct { Box *box; PendingAbs *head, *tail; bool icb; } ContainingBlock;
+enum { MAX_CB = 64 };
+static struct {
+    Page *page; Arena *arena; int gen; int depth;
+    int vw, vh;
+    FloatList *floats;                  /* floats of the block formatting context being laid out */
+    ContainingBlock cbs[MAX_CB]; int ncb;
+    int pct_h;                          /* definite content height of the block being laid out, -1 if unknown */
+    int forced_h;                       /* border-box height a flex container or positioned box imposes on the next block */
+    int relayouts;                      /* flex items laid out a second time, bounded */
+} L;
 enum { MAX_BOX_DEPTH = 64 };
 static Box oom_box;
 
@@ -61,24 +75,26 @@ static Node *nearest_link(const Node *n) {
 
 /* ---------------------------------------------------------------- node classification and cursor */
 
-enum { K_SKIP, K_INLINE, K_ATOM, K_BLOCK };
-enum { EV_END, EV_TEXT, EV_OPEN, EV_CLOSE, EV_ATOM, EV_BLOCK };
+enum { K_SKIP, K_INLINE, K_ATOM, K_BLOCK, K_ABS };
+enum { EV_END, EV_TEXT, EV_OPEN, EV_CLOSE, EV_ATOM, EV_BLOCK, EV_ABS };
 
 static bool block_display(int d) {
-    return d == DSP_BLOCK || d == DSP_LIST_ITEM || d == DSP_TABLE || d == DSP_TABLE_ROW_GROUP || d == DSP_TABLE_ROW ||
+    return d == DSP_BLOCK || d == DSP_FLEX || d == DSP_LIST_ITEM || d == DSP_TABLE || d == DSP_TABLE_ROW_GROUP || d == DSP_TABLE_ROW ||
            d == DSP_TABLE_CELL || d == DSP_TABLE_CAPTION;
 }
 static bool replaced_tag(const Node *n) {
-    return n->tag == TAG_IMG || (control_kind(n) != CT_NONE && control_kind(n) != CT_HIDDEN);
+    return n->tag == TAG_IMG || n->tag == TAG_SVG || (control_kind(n) != CT_NONE && control_kind(n) != CT_HIDDEN);
 }
 static int classify(const Node *n) {
     const Style *st = n->style;
     if (!st || st->display == DSP_NONE) return K_SKIP;
+    if (st->position >= POS_ABSOLUTE) return K_ABS;
     if (n->tag == TAG_BR) return K_ATOM;
     if (control_kind(n) == CT_HIDDEN) return K_SKIP;
+    if (st->float_) return K_BLOCK;
     if (replaced_tag(n)) return block_display(st->display) ? K_BLOCK : K_ATOM;
     if (block_display(st->display)) return K_BLOCK;
-    if (st->display == DSP_INLINE_BLOCK) return K_ATOM;
+    if (st->display == DSP_INLINE_BLOCK || st->display == DSP_INLINE_FLEX) return K_ATOM;
     return K_INLINE;
 }
 
@@ -102,6 +118,7 @@ static int next_event(Cursor *c, Node **out) {
         switch (classify(n)) {
         case K_SKIP: advance(c, n); continue;
         case K_BLOCK: *out = n; advance(c, n); return EV_BLOCK;
+        case K_ABS: *out = n; advance(c, n); return EV_ABS;
         case K_ATOM: *out = n; advance(c, n); return EV_ATOM;
         default:
             *out = n;
@@ -119,6 +136,7 @@ static Box *layout_block(Node *n, int x, int y, int cw, int forced_bw, bool shri
 static Box *layout_table(Node *n, int x, int y, int cw, BlockOut *out);
 static void measure_content(Node *n, int *mn, int *mx);
 static void measure_outer(Node *n, int *mn, int *mx);
+static void measure_flex(Node *n, int *mn, int *mx);
 
 /* ---------------------------------------------------------------- replaced elements */
 
@@ -128,6 +146,13 @@ static Image *node_image(const Node *n) {
     if (!src || !*src) return NULL;
     char url[1100];
     url_resolve(L.page->doc->base_url ? L.page->doc->base_url : L.page->url, src, url, sizeof(url));
+    return page_image_for_url(L.page, url, true);
+}
+
+static Image *bg_image_for(const Style *st) {
+    if (!st->bg_url) return NULL;
+    char url[1100];
+    url_resolve(L.page->doc->base_url ? L.page->doc->base_url : L.page->url, st->bg_url, url, sizeof(url));
     return page_image_for_url(L.page, url, true);
 }
 
@@ -144,7 +169,7 @@ static void clamp_to_avail(Style *st, int avail, int *w, int *h) {
 static void img_dims(Node *n, Style *st, int avail, Dims *d) {
     Image *im = node_image(n);
     d->img = im;
-    int iw = im && im->px ? im->w : 0, ih = im && im->px ? im->h : 0;
+    int iw = im && im->px ? (im->nw ? im->nw : im->w) : 0, ih = im && im->px ? (im->nh ? im->nh : im->h) : 0;
     int w = st->width.kind == L_AUTO ? -1 : px_of(st->width, avail);
     int h = st->height.kind == L_AUTO || st->height.kind == L_PCT ? -1 : px_of(st->height, 0);
     if (w < 0 && h < 0) { w = iw; h = ih; }
@@ -205,22 +230,46 @@ static void ctl_dims(Node *n, Style *st, int avail, Dims *d) {
         break;
     }
     }
-    if (st->width.kind != L_AUTO && kind != CT_CHECKBOX && kind != CT_RADIO) w = px_of(st->width, avail);
-    if (st->height.kind == L_PX && kind != CT_CHECKBOX && kind != CT_RADIO) h = px_of(st->height, 0);
+    int hpad = px_of(st->padding[S_LEFT], avail) + px_of(st->padding[S_RIGHT], avail) + st->border_w[S_LEFT] + st->border_w[S_RIGHT];
+    int vpad = px_of(st->padding[S_TOP], avail) + px_of(st->padding[S_BOTTOM], avail) + st->border_w[S_TOP] + st->border_w[S_BOTTOM];
+    if (st->width.kind != L_AUTO && kind != CT_CHECKBOX && kind != CT_RADIO) w = px_of(st->width, avail) + (st->box_sizing_border ? 0 : hpad);
+    else if (kind != CT_CHECKBOX && kind != CT_RADIO && (st->bg_set || st->border_set)) w += hpad;
+    if (st->height.kind == L_PX && kind != CT_CHECKBOX && kind != CT_RADIO) h = px_of(st->height, 0) + (st->box_sizing_border ? 0 : vpad);
     if (w > avail && avail > 0) w = avail;
     d->w = w; d->h = h;
     d->baseline = kind == CT_CHECKBOX || kind == CT_RADIO ? h - 2 : (h + webfont_ascent(font) - webfont_descent(font)) / 2;
     d->img = NULL;
 }
 
+static void svg_dims(Node *n, Style *st, int avail, Dims *d) {
+    float vw = 0, vh = 0;
+    svg_viewbox(n, &vw, &vh);
+    int w = st->width.kind == L_AUTO ? -1 : px_of(st->width, avail), h = st->height.kind == L_PX ? px_of(st->height, 0) : -1;
+    if (w < 0 && h < 0) { w = vw > 0 ? round_i(vw) : 300; h = vh > 0 ? round_i(vh) : 150; }
+    else if (w < 0) w = vh > 0 ? round_i((float)h * vw / vh) : 300;
+    else if (h < 0) h = vw > 0 ? round_i((float)w * vh / vw) : 150;
+    clamp_to_avail(st, avail, &w, &h);
+    d->w = w; d->h = h; d->baseline = h; d->img = NULL;
+}
+
+static void replaced_dims(Node *n, Style *st, int avail, Dims *d) {
+    if (n->tag == TAG_IMG) img_dims(n, st, avail, d);
+    else if (n->tag == TAG_SVG) svg_dims(n, st, avail, d);
+    else ctl_dims(n, st, avail, d);
+}
+
 static Box *replaced_box(Node *n, Style *st, int avail, Dims *d) {
-    bool img = n->tag == TAG_IMG;
-    if (img) img_dims(n, st, avail, d); else ctl_dims(n, st, avail, d);
-    Box *b = new_box(img ? BK_IMAGE : BK_CONTROL, n, st);
+    replaced_dims(n, st, avail, d);
+    Box *b = new_box(n->tag == TAG_IMG ? BK_IMAGE : n->tag == TAG_SVG ? BK_SVG : BK_CONTROL, n, st);
     b->w = d->w; b->h = d->h; b->image = d->img; b->baseline = d->baseline;
+    b->bg_image = bg_image_for(st);
     b->link = nearest_link(n);
     b->ink_b = b->h;
     return b;
+}
+
+static void margins4(const Style *st, int base, int m[4]) {
+    for (int i = 0; i < 4; i++) m[i] = st->margin[i].kind == L_AUTO ? 0 : px_of(st->margin[i], base);
 }
 
 /* ---------------------------------------------------------------- inline items */
@@ -236,7 +285,7 @@ typedef struct {
     int asc, desc, dy, font;
     Box *box;
 } Item;
-typedef struct { Item *v; int n, cap; bool last_space; } Items;
+typedef struct { Item *v; int n, cap; bool last_space; Node **abs; int nabs, abs_cap; } Items;
 
 static Item *item_add(Items *it, int type) {
     if (it->n == it->cap) {
@@ -322,11 +371,6 @@ static void add_text(Items *it, Node *tn) {
     Node *link = nearest_link(tn);
     const char *s = tn->text;
     static const char tabs[] = "        ";
-    if (tn->parent && tn->parent->style && tn->parent->style->flex_row) { /* no gaps between flex items */
-        const char *q = s;
-        while (uf_space(*q)) q++;
-        if (!*q) return;
-    }
     while (*s) {
         if (*s == '\n' && (pre || ws == WS_PRE_LINE)) { add_newline(it, st); s++; continue; }
         if (uf_space(*s)) {
@@ -345,10 +389,6 @@ static void add_text(Items *it, Node *tn) {
         while (*s && !uf_space(*s)) s++;
         add_word(it, tn, link, st, font, b, (int)(s - b), nowrap);
     }
-}
-
-static void margins4(const Style *st, int base, int m[4]) {
-    for (int i = 0; i < 4; i++) m[i] = st->margin[i].kind == L_AUTO ? 0 : px_of(st->margin[i], base);
 }
 
 /* Builds items until the next block-level element (returned in *blk) or the end. In measure mode no
@@ -389,7 +429,7 @@ static int build_items(Items *it, Cursor *cur, Node **blk, int avail, bool measu
             int bw, bh, base;
             if (replaced_tag(n)) {
                 Dims d;
-                if (measure) { if (n->tag == TAG_IMG) img_dims(n, st, avail, &d); else ctl_dims(n, st, avail, &d); }
+                if (measure) replaced_dims(n, st, avail, &d);
                 else { t->box = replaced_box(n, st, avail, &d); }
                 bw = d.w; bh = d.h; base = d.baseline;
                 t->w16 = t->wmin16 = (bw + m[S_LEFT] + m[S_RIGHT]) * 16;
@@ -415,6 +455,17 @@ static int build_items(Items *it, Cursor *cur, Node **blk, int avail, bool measu
             it->last_space = false;
             break;
         }
+        case EV_ABS:
+            if (!measure && it->nabs < 256) {
+                if (it->nabs == it->abs_cap) {
+                    Node **na = realloc(it->abs, sizeof(Node *) * (size_t)(it->abs_cap ? it->abs_cap * 2 : 4));
+                    if (!na) break;
+                    it->abs = na;
+                    it->abs_cap = it->abs_cap ? it->abs_cap * 2 : 4;
+                }
+                it->abs[it->nabs++] = n;
+            }
+            break;
         case EV_BLOCK: *blk = n; return EV_BLOCK;
         }
     }
@@ -628,7 +679,8 @@ static void measure_content(Node *n, int *mn, int *mx) {
     if (n->style && n->style->display == DSP_TABLE) {
         Table *t = table_build(n, 0);
         if (t) { table_totals(t, &lo, &hi); table_free(t); }
-    } else measure_children(n, &lo, &hi);
+    } else if (n->style && (n->style->display == DSP_FLEX || n->style->display == DSP_INLINE_FLEX)) measure_flex(n, &lo, &hi);
+    else measure_children(n, &lo, &hi);
     L.depth--;
     n->meas_gen = L.gen; n->meas_min = lo; n->meas_max = hi;
     *mn = lo; *mx = hi;
@@ -640,16 +692,17 @@ static void measure_outer(Node *n, int *mn, int *mx) {
     int lo, hi;
     if (replaced_tag(n)) {
         Dims d;
-        if (n->tag == TAG_IMG) img_dims(n, st, 0, &d); else ctl_dims(n, st, 0, &d);
+        replaced_dims(n, st, 0, &d);
         lo = hi = d.w;
     } else {
         measure_content(n, &lo, &hi);
-        if (st->width.kind == L_PX) lo = hi = round_i(st->width.v);
         int extra = px_of(st->padding[S_LEFT], 0) + px_of(st->padding[S_RIGHT], 0) + st->border_w[S_LEFT] + st->border_w[S_RIGHT];
-        if (st->display != DSP_TABLE) { lo += extra; hi += extra; }
+        int cextra = st->box_sizing_border ? 0 : extra; /* what a CSS width must be topped up with */
+        if (st->width.kind == L_PX) { lo = hi = round_i(st->width.v) + cextra; }
+        else if (st->display != DSP_TABLE) { lo += extra; hi += extra; }
         else { lo += st->border_w[S_LEFT] + st->border_w[S_RIGHT]; hi += st->border_w[S_LEFT] + st->border_w[S_RIGHT]; }
-        if (st->max_width.kind == L_PX) { int m = round_i(st->max_width.v) + extra; if (hi > m) hi = m; if (lo > m) lo = m; }
-        if (st->min_width.kind == L_PX) { int m = round_i(st->min_width.v) + extra; if (lo < m) lo = m; if (hi < m) hi = m; }
+        if (st->max_width.kind == L_PX) { int m = round_i(st->max_width.v) + cextra; if (hi > m) hi = m; if (lo > m) lo = m; }
+        if (st->min_width.kind == L_PX) { int m = round_i(st->min_width.v) + cextra; if (lo < m) lo = m; if (hi < m) hi = m; }
     }
     int m[4];
     margins4(st, 0, m);
@@ -657,6 +710,148 @@ static void measure_outer(Node *n, int *mn, int *mx) {
     hi += m[S_LEFT] + m[S_RIGHT];
     *mn = lo;
     *mx = hi;
+}
+
+/* ---------------------------------------------------------------- floats and positioned boxes */
+
+/* The span [*lx, *rx) of the line band [y, y+h) that no float occupies, inside [cx, cx+cw). */
+static void floats_extent(int y, int h, int cx, int cw, int *lx, int *rx) {
+    *lx = cx; *rx = cx + cw;
+    if (!L.floats) return;
+    if (h < 1) h = 1;
+    for (int i = 0; i < L.floats->n; i++) {
+        const FloatRect *f = &L.floats->v[i];
+        if (f->y >= y + h || f->y + f->h <= y) continue;
+        if (f->left) { if (f->x + f->w > *lx) *lx = f->x + f->w; }
+        else if (f->x < *rx) *rx = f->x;
+    }
+    if (*rx < *lx) *rx = *lx;
+}
+/* The smallest float bottom edge below y, or -1. */
+static int float_next_bottom(int y) {
+    int best = -1;
+    if (!L.floats) return -1;
+    for (int i = 0; i < L.floats->n; i++) {
+        int b = L.floats->v[i].y + L.floats->v[i].h;
+        if (b > y && (best < 0 || b < best)) best = b;
+    }
+    return best;
+}
+/* Where a block with clear: sides (bit 1 left, bit 2 right) may start. */
+static int float_clear_y(int y, int sides) {
+    if (!L.floats) return y;
+    for (int i = 0; i < L.floats->n; i++) {
+        const FloatRect *f = &L.floats->v[i];
+        if (((sides & 1) && f->left) || ((sides & 2) && !f->left)) if (f->y + f->h > y) y = f->y + f->h;
+    }
+    return y;
+}
+static int floats_bottom(const FloatList *fl) {
+    int b = 0;
+    for (int i = 0; i < fl->n; i++) if (fl->v[i].y + fl->v[i].h > b) b = fl->v[i].y + fl->v[i].h;
+    return b;
+}
+static void float_add(FloatRect r) {
+    FloatList *fl = L.floats;
+    if (!fl) return;
+    if (fl->n == fl->cap) {
+        int cap = fl->cap ? fl->cap * 2 : 8;
+        FloatRect *v = realloc(fl->v, sizeof(FloatRect) * (size_t)cap);
+        if (!v) return;
+        fl->v = v; fl->cap = cap;
+    }
+    fl->v[fl->n++] = r;
+}
+
+/* Records an absolutely positioned element; it is placed when its containing block is complete. */
+static void register_abs(Node *n, int sx, int sy) {
+    ContainingBlock *cb = n->style->position == POS_FIXED || L.ncb < 1 ? &L.cbs[0] : &L.cbs[L.ncb - 1];
+    PendingAbs *p = arena_alloc(L.arena, sizeof(*p));
+    if (!p) return;
+    p->node = n; p->sx = sx; p->sy = sy; p->next = NULL;
+    if (cb->tail) cb->tail->next = p; else cb->head = p;
+    cb->tail = p;
+}
+
+/* Lays out a block-level box of any kind with its margin box starting at x, border box top at y. */
+static Box *lay_any(Node *blk, int x, int y, int cw, int forced_bw, bool shrink, BlockOut *out) {
+    Style *bs = blk->style;
+    if (replaced_tag(blk)) {
+        Dims d;
+        Box *b = replaced_box(blk, bs, cw, &d);
+        int m[4];
+        margins4(bs, cw, m);
+        b->x = x + m[S_LEFT]; b->y = y;
+        out->bottom_margin = m[S_BOTTOM];
+        return b;
+    }
+    if (bs->display == DSP_TABLE) return layout_table(blk, x, y, cw, out);
+    return layout_block(blk, x, y, cw, forced_bw, shrink, true, out);
+}
+
+static int abs_cmp_z(const PendingAbs *a, const PendingAbs *b) { return a->node->style->z_index - b->node->style->z_index; }
+
+/* Places the pending boxes of a containing block whose padding box is (px, py, pw, ph). */
+static void resolve_abs(ContainingBlock *cb, Box *host, int px, int py, int pw, int ph) {
+    while (cb->head) {
+        /* take the whole current list, ordered by z-index (stable) */
+        PendingAbs *list = cb->head, *sorted = NULL;
+        cb->head = cb->tail = NULL;
+        while (list) {
+            PendingAbs *p = list;
+            list = list->next;
+            PendingAbs **pp = &sorted;
+            while (*pp && abs_cmp_z(*pp, p) <= 0) pp = &(*pp)->next;
+            p->next = *pp; *pp = p;
+        }
+        for (PendingAbs *p = sorted; p; p = p->next) {
+            Node *n = p->node;
+            Style *st = n->style;
+            bool repl = replaced_tag(n);
+            int m[4];
+            margins4(st, pw, m);
+            bool hl = st->inset[S_LEFT].kind != L_AUTO, hr = st->inset[S_RIGHT].kind != L_AUTO;
+            bool ht = st->inset[S_TOP].kind != L_AUTO, hb = st->inset[S_BOTTOM].kind != L_AUTO;
+            int left = px_of(st->inset[S_LEFT], pw), right = px_of(st->inset[S_RIGHT], pw);
+            int top = px_of(st->inset[S_TOP], ph), bottom = px_of(st->inset[S_BOTTOM], ph);
+            int forced = -1;
+            if (!repl && st->width.kind == L_AUTO && hl && hr) { forced = pw - left - right - m[S_LEFT] - m[S_RIGHT]; if (forced < 0) forced = 0; }
+            if (!repl && st->display != DSP_TABLE && st->height.kind == L_AUTO && ht && hb) { L.forced_h = ph - top - bottom - m[S_TOP] - m[S_BOTTOM]; if (L.forced_h < 0) L.forced_h = 0; }
+            BlockOut bo = {0};
+            int room = pw - m[S_LEFT] - m[S_RIGHT];
+            if (!hl && !hr) { int r2 = px + pw - p->sx - m[S_LEFT] - m[S_RIGHT]; if (r2 > 0 && r2 < room) room = r2; }
+            Box *b = lay_any(n, 0, 0, room > 0 ? room : pw, forced, true, &bo);
+            L.forced_h = -1;
+            int tx = hl ? px + left + m[S_LEFT] : hr ? px + pw - right - m[S_RIGHT] - b->w : p->sx + m[S_LEFT];
+            int ty = ht ? py + top + m[S_TOP] : hb ? py + ph - bottom - m[S_BOTTOM] - b->h : p->sy + m[S_TOP];
+            shift_box(b, tx - b->x, ty - b->y);
+            if (st->z_index < 0 && host->first) { b->next = host->first; host->first = b; }
+            else add_child(host, b);
+        }
+    }
+}
+
+static void place_float(Box *parent, Node *blk, int cx, int cw, int y0) {
+    Style *bs = blk->style;
+    int m[4];
+    margins4(bs, cw, m);
+    BlockOut bo = {0};
+    Box *b = lay_any(blk, 0, 0, cw, -1, true, &bo);
+    int ow = (b->x - 0) + b->w + m[S_RIGHT], oh = b->h + m[S_TOP] + m[S_BOTTOM];
+    if (replaced_tag(blk)) ow = b->x + b->w + m[S_RIGHT];
+    if (L.floats) for (int i = 0; i < L.floats->n; i++) if (L.floats->v[i].y > y0) y0 = L.floats->v[i].y;
+    int lx = cx, rx = cx + cw;
+    for (int guard = 0; guard < 64; guard++) {
+        floats_extent(y0, oh, cx, cw, &lx, &rx);
+        if (rx - lx >= ow) break;
+        int nb = float_next_bottom(y0);
+        if (nb < 0) break;
+        y0 = nb;
+    }
+    int tx = bs->float_ == FL_RIGHT ? rx - ow : lx;
+    shift_box(b, tx, y0 + m[S_TOP] - b->y);
+    add_child(parent, b);
+    float_add((FloatRect){tx, y0, ow, oh, bs->float_ == FL_LEFT});
 }
 
 /* ---------------------------------------------------------------- line layout */
@@ -681,12 +876,25 @@ static int lay_lines(Box *parent, Items *it, int cx, int y, int cw, Style *pst, 
     text_metrics(pst, pfont, &strut_asc, &strut_desc);
     Span stack[32];
     int sp = 0, line_y = y, i = 0;
-    int full16 = cw * 16;
     while (i < it->n) {
         v = it->v; n = it->n;
         while (i < n && v[i].type == IT_SPACE && !v[i].keep) i++;
         if (i >= n) break;
         int begin = i;
+        int lcx = cx, lcw = cw;
+        if (L.floats && L.floats->n) { /* floats shorten the line; a line that cannot start beside them drops below */
+            int fw16 = 0;
+            for (int k = begin; k < n && v[k].type != IT_NL && !(v[k].type == IT_SPACE && !v[k].nobreak && k > begin); k++) fw16 += v[k].w16;
+            for (int guard = 0; guard < 64; guard++) {
+                int lx, rx;
+                floats_extent(line_y, strut_asc + strut_desc, cx, cw, &lx, &rx);
+                lcx = lx; lcw = rx - lx;
+                int nb;
+                if (lcw >= cw || lcw * 16 >= fw16 || (nb = float_next_bottom(line_y)) < 0) break;
+                line_y = nb;
+            }
+        }
+        int full16 = lcw * 16;
         int indent16 = *first_line ? px_of(pst->text_indent, cw) * 16 : 0;
         int avail16 = full16 - indent16;
         if (avail16 < 16) avail16 = 16;
@@ -762,9 +970,9 @@ static int lay_lines(Box *parent, Items *it, int cx, int y, int cw, Style *pst, 
         int free16 = avail16 - total16;
         if (free16 < 0) free16 = 0;
         int off16 = pst->text_align == A_CENTER ? free16 / 2 : pst->text_align == A_RIGHT ? free16 : 0;
-        int cursor = cx * 16 + indent16 + off16;
+        int cursor = lcx * 16 + indent16 + off16;
         Box *line = new_box(BK_LINE, NULL, pst);
-        line->x = cx; line->y = line_y; line->w = cw; line->h = line_h; line->baseline = asc;
+        line->x = lcx; line->y = line_y; line->w = lcw; line->h = line_h; line->baseline = asc;
         Box *dfirst = NULL, *dlast = NULL;
         for (int s = 0; s < sp; s++) stack[s].start16 = cursor;
         int baseline_abs = line_y + asc;
@@ -879,8 +1087,8 @@ static Node *first_flow_block(Node *n) {
         }
         if (c->type != NODE_ELEMENT) continue;
         int k = classify(c);
-        if (k == K_SKIP) continue;
-        return k == K_BLOCK ? c : NULL;
+        if (k == K_SKIP || k == K_ABS) continue;
+        return k == K_BLOCK && !c->style->float_ ? c : NULL;
     }
     return NULL;
 }
@@ -908,6 +1116,8 @@ static void layout_children(Box *parent, Node *n, int cx, int cw, Flow *f) {
         it.last_space = true;
         Node *blk = NULL;
         int ev = build_items(&it, &cur, &blk, cw, false);
+        for (int i = 0; i < it.nabs; i++) register_abs(it.abs[i], cx, f->y + (f->first ? 0 : f->pending));
+        free(it.abs);
         if (items_have_content(&it)) {
             f->y += f->pending;
             f->pending = 0;
@@ -920,9 +1130,20 @@ static void layout_children(Box *parent, Node *n, int cx, int cw, Flow *f) {
         if (ev != EV_BLOCK) break;
 
         Style *bs = blk->style;
+        if (bs->float_) { place_float(parent, blk, cx, cw, f->y + (f->first ? 0 : f->pending)); continue; }
         int mt = top_margin_of(blk, cw, 0), mb;
         int gap = f->first && f->absorb_top ? 0 : (f->first ? mt : combine(f->pending, mt));
         int by = f->y + gap;
+        if (bs->clear) {
+            int cy = float_clear_y(by, bs->clear);
+            if (cy > by) { by = cy; f->pending = 0; }
+        }
+        int bx = cx, bw = cw;
+        if (L.floats && L.floats->n && !replaced_tag(blk) && (bs->overflow_hidden || bs->display == DSP_FLEX || bs->display == DSP_TABLE)) {
+            int lx, rx; /* a box that cannot overlap floats goes beside them */
+            floats_extent(by, 1, cx, cw, &lx, &rx);
+            if (lx > cx || rx < cx + cw) { bx = lx; bw = rx - lx; }
+        }
         Box *child;
         BlockOut bo = {0};
         if (replaced_tag(blk)) {
@@ -935,9 +1156,9 @@ static void layout_children(Box *parent, Node *n, int cx, int cw, Flow *f) {
             child->x = cx + ml; child->y = by;
             bo.bottom_margin = m[S_BOTTOM];
         } else if (bs->display == DSP_TABLE) {
-            child = layout_table(blk, cx, by, cw, &bo);
+            child = layout_table(blk, bx, by, bw, &bo);
         } else {
-            child = layout_block(blk, cx, by, cw, -1, false, false, &bo);
+            child = layout_block(blk, bx, by, bw, -1, false, false, &bo);
         }
         mb = bo.bottom_margin;
         add_child(parent, child);
@@ -985,9 +1206,380 @@ static int list_ordinal(Node *n) {
     return idx;
 }
 
+/* ---------------------------------------------------------------- flexbox */
+
+typedef struct {
+    Node *node, *text;                  /* an element, or a text node that forms an anonymous item */
+    Style *st;
+    int m[4];                           /* margins (auto counted as 0) */
+    bool am[4];                         /* auto margins */
+    int basis, minm, maxm, mnb, mxb;    /* main axis: flex basis, min and max main size; border-box content widths */
+    int main, cross;                    /* resolved border-box sizes */
+    float grow, shrink;
+    int order, idx;
+    bool frozen, repl;
+    Box *box;
+} FItem;
+
+static int fitem_cmp(const void *a, const void *b) {
+    const FItem *x = a, *y = b;
+    return x->order != y->order ? (x->order < y->order ? -1 : 1) : x->idx - y->idx;
+}
+
+static void text_widths(Node *tn, int *mn, int *mx) {
+    Items it = {0};
+    it.last_space = true;
+    add_text(&it, tn);
+    run_widths(&it, mn, mx);
+    free(it.v);
+}
+
+static bool flex_item_node(Node *c) {
+    if (c->type == NODE_TEXT) {
+        for (const char *s = c->text; s && *s; s++) if (!uf_space(*s)) return true;
+        return false;
+    }
+    if (c->type != NODE_ELEMENT) return false;
+    int k = classify(c);
+    return k != K_SKIP && k != K_ABS;
+}
+
+static void measure_flex(Node *n, int *mn, int *mx) {
+    Style *st = n->style;
+    bool col = st->flex_dir >= FD_COLUMN;
+    int gap = col ? st->row_gap : st->col_gap, count = 0, lo = 0, hi = 0, sum_lo = 0, sum_hi = 0;
+    for (Node *c = n->first_child; c; c = c->next) {
+        if (!flex_item_node(c)) continue;
+        int a, b;
+        if (c->type == NODE_TEXT) text_widths(c, &a, &b); else measure_outer(c, &a, &b);
+        sum_lo += a; sum_hi += b;
+        if (a > lo) lo = a;
+        if (b > hi) hi = b;
+        count++;
+    }
+    if (col) { *mn = lo; *mx = hi; return; }
+    int g = count > 1 ? gap * (count - 1) : 0;
+    *mx = sum_hi + g;
+    *mn = st->flex_wrap ? lo : sum_lo + g;
+}
+
+static bool fa_start(int a) { return a == FA_AUTO || a == FA_START || a == FA_STRETCH || a == FA_BASELINE; }
+
+/* Shared by both axes: distributes the free space of one line over the items' main sizes. */
+static void flex_resolve(FItem *v, int n, int space, int gap) {
+    long total = 0;
+    for (int i = 0; i < n; i++) { v[i].main = v[i].basis < v[i].minm ? v[i].minm : v[i].basis > v[i].maxm ? v[i].maxm : v[i].basis; v[i].frozen = false; }
+    for (int i = 0; i < n; i++) total += v[i].main + v[i].m[0] + v[i].m[1];
+    total += gap * (n > 1 ? n - 1 : 0);
+    bool growing = space - total >= 0;
+    for (int iter = 0; iter < 8; iter++) {
+        long used = gap * (n > 1 ? n - 1 : 0);
+        float tg = 0, ts = 0;
+        for (int i = 0; i < n; i++) {
+            used += v[i].m[0] + v[i].m[1] + (v[i].frozen ? v[i].main : v[i].basis);
+            if (!v[i].frozen) { tg += v[i].grow; ts += v[i].shrink * (float)v[i].basis; }
+        }
+        float freesp = (float)(space - used);
+        int viol = 0;
+        int *tent = malloc(sizeof(int) * (size_t)n);
+        if (!tent) return;
+        bool any = false;
+        for (int i = 0; i < n; i++) {
+            if (v[i].frozen) continue;
+            float t = (float)v[i].basis;
+            if (growing) { if (tg > 0) t += freesp * v[i].grow / tg; }
+            else if (ts > 0) t += freesp * v[i].shrink * (float)v[i].basis / ts;
+            int ti = round_i(t), c = ti < v[i].minm ? v[i].minm : ti > v[i].maxm ? v[i].maxm : ti;
+            if (c < 0) c = 0;
+            tent[i] = c;
+            viol += c - ti;
+            any = true;
+        }
+        if (!any) { free(tent); break; }
+        bool froze = false;
+        for (int i = 0; i < n; i++) {
+            if (v[i].frozen) continue;
+            int t0 = tent[i];
+            v[i].main = t0;
+            bool bad = (viol > 0 && t0 > v[i].basis && t0 == v[i].minm) || (viol < 0 && t0 == v[i].maxm) || (viol == 0 && (t0 == v[i].minm || t0 == v[i].maxm));
+            if (viol == 0 || bad) { if (viol != 0) { v[i].frozen = true; froze = true; } }
+        }
+        free(tent);
+        if (viol == 0 || !froze) break;
+    }
+}
+
+/* Lays out the children of a flex container whose content box starts at (cx, top) and is cw wide.
+ * def_h is the container's definite content height (-1: auto), min_h a lower bound for it. Returns
+ * the y where the content ends. */
+static int layout_flex(Box *b, Node *n, int cx, int cw, int top, int def_h, int min_h) {
+    Style *st = n->style;
+    bool col = st->flex_dir >= FD_COLUMN, rev = st->flex_dir & 1, wrap = st->flex_wrap && !col;
+    int gap_m = col ? st->row_gap : st->col_gap, gap_c = col ? st->col_gap : st->row_gap;
+    FItem *v = NULL;
+    int cnt = 0, cap = 0;
+    for (Node *c = n->first_child; c; c = c->next) {
+        if (c->type == NODE_ELEMENT && c->style && classify(c) == K_ABS) { register_abs(c, cx, top); continue; }
+        if (!flex_item_node(c)) continue;
+        if (cnt == cap) {
+            FItem *nv = realloc(v, sizeof(FItem) * (size_t)(cap ? cap * 2 : 16));
+            if (!nv) break;
+            v = nv; cap = cap ? cap * 2 : 16;
+        }
+        FItem *it = &v[cnt];
+        memset(it, 0, sizeof(*it));
+        it->idx = cnt++;
+        if (c->type == NODE_TEXT) {
+            it->text = c; it->st = n->style; it->grow = 0; it->shrink = 1; it->maxm = 1 << 24;
+            continue;
+        }
+        it->node = c; it->st = c->style;
+        Style *cs = c->style;
+        it->order = cs->order; it->grow = cs->flex_grow; it->shrink = cs->flex_shrink;
+        it->repl = replaced_tag(c);
+        if (it->repl) it->shrink = 0;
+        for (int s = 0; s < 4; s++) { it->am[s] = cs->margin[s].kind == L_AUTO; it->m[s] = it->am[s] ? 0 : px_of(cs->margin[s], cw); }
+    }
+    if (!cnt) { free(v); return top; }
+    qsort(v, (size_t)cnt, sizeof(FItem), fitem_cmp);
+    /* Re-map margins to (main start, main end, cross start, cross end) and gather intrinsic sizes. */
+    for (int i = 0; i < cnt; i++) {
+        FItem *it = &v[i];
+        int ml = it->m[S_LEFT], mr = it->m[S_RIGHT], mt = it->m[S_TOP], mb = it->m[S_BOTTOM];
+        bool aml = it->am[S_LEFT], amr = it->am[S_RIGHT], amt = it->am[S_TOP], amb = it->am[S_BOTTOM];
+        if (col) { it->m[0] = mt; it->m[1] = mb; it->m[2] = ml; it->m[3] = mr; it->am[0] = amt; it->am[1] = amb; it->am[2] = aml; it->am[3] = amr; }
+        else { it->m[0] = ml; it->m[1] = mr; it->m[2] = mt; it->m[3] = mb; it->am[0] = aml; it->am[1] = amr; it->am[2] = amt; it->am[3] = amb; }
+        it->minm = 0; it->maxm = 1 << 24;
+        Style *cs = it->st;
+        if (it->text) { text_widths(it->text, &it->mnb, &it->mxb); if (!col) { it->basis = it->mxb; it->minm = it->mnb; } continue; }
+        if (it->repl) {
+            Dims d;
+            replaced_dims(it->node, cs, cw, &d);
+            it->mnb = it->mxb = d.w;
+            if (!col) { it->basis = d.w; it->minm = d.w; }
+            continue;
+        }
+        int a, bb;
+        measure_outer(it->node, &a, &bb);
+        it->mnb = a - ml - mr; it->mxb = bb - ml - mr;
+        if (it->mnb < 0) it->mnb = 0;
+        if (it->mxb < it->mnb) it->mxb = it->mnb;
+        if (col) continue;
+        int hpad = px_of(cs->padding[S_LEFT], cw) + px_of(cs->padding[S_RIGHT], cw) + cs->border_w[S_LEFT] + cs->border_w[S_RIGHT];
+        int adj = cs->box_sizing_border ? 0 : hpad;
+        if (cs->flex_basis.kind != L_AUTO) it->basis = px_of(cs->flex_basis, cw) + adj;
+        else if (cs->width.kind != L_AUTO) it->basis = px_of(cs->width, cw) + adj;
+        else it->basis = it->mxb;
+        if (cs->min_width.kind != L_AUTO && cs->min_width.v > 0) it->minm = px_of(cs->min_width, cw) + adj;
+        else if (!cs->overflow_hidden) it->minm = cs->width.kind == L_PX && px_of(cs->width, cw) + adj < it->mnb ? px_of(cs->width, cw) + adj : it->mnb;
+        if (cs->max_width.kind != L_AUTO) it->maxm = px_of(cs->max_width, cw) + adj;
+        if (it->minm > it->maxm) it->minm = it->maxm;
+        if (it->basis < 0) it->basis = 0;
+    }
+    int y = top;
+    if (!col) {
+        /* ---- row: split into lines, resolve main sizes, lay out, align ---- */
+        int i = 0, nlines = 0;
+        while (i < cnt) {
+            int j = i, used = 0;
+            while (j < cnt) {
+                int outer = (v[j].basis < v[j].minm ? v[j].minm : v[j].basis) + v[j].m[0] + v[j].m[1];
+                if (wrap && j > i && used + gap_m + outer > cw) break;
+                used += (j > i ? gap_m : 0) + outer;
+                j++;
+            }
+            int n_l = j - i;
+            FItem *ln = &v[i];
+            flex_resolve(ln, n_l, cw, gap_m);
+            /* lay out and measure cross sizes */
+            int cross = 0, line_asc = 0, line_desc = 0;
+            for (int k = 0; k < n_l; k++) {
+                FItem *it = &ln[k];
+                int outer_pad = 0; (void)outer_pad;
+                if (it->text) {
+                    Items its = {0};
+                    its.last_space = true;
+                    add_text(&its, it->text);
+                    Box *bx = new_box(BK_BLOCK, NULL, (Style *)css_default_style());
+                    bool fl = true; int lb = 0;
+                    int hh = lay_lines(bx, &its, 0, 0, it->main, n->style, &fl, &lb);
+                    free(its.v);
+                    bx->w = it->main; bx->h = hh; bx->baseline = lb;
+                    it->box = bx;
+                } else if (it->repl) {
+                    Dims d;
+                    it->box = replaced_box(it->node, it->st, cw, &d);
+                    it->main = d.w;
+                } else {
+                    BlockOut bo;
+                    it->box = lay_any(it->node, 0, 0, cw, it->main, false, &bo);
+                }
+                it->cross = it->box->h;
+                int outc = it->cross + it->m[2] + it->m[3];
+                int al = it->node && it->st->align_self != FA_AUTO ? it->st->align_self : st->align_items;
+                if (al == FA_BASELINE && !it->am[2] && !it->am[3]) {
+                    int base = (it->box->baseline > 0 ? it->box->baseline : it->box->h) + it->m[2];
+                    if (base > line_asc) line_asc = base;
+                    if (outc - base > line_desc) line_desc = outc - base;
+                }
+                if (outc > cross) cross = outc;
+            }
+            if (line_asc + line_desc > cross) cross = line_asc + line_desc;
+            if (nlines == 0 && !wrap) {
+                if (def_h >= 0) cross = def_h;
+                else if (min_h > cross) cross = min_h;
+            } else if (nlines == 0 && wrap && i + n_l >= cnt) { if (def_h >= 0) cross = def_h; else if (min_h > cross) cross = min_h; }
+            /* main axis placement */
+            int total = gap_m * (n_l > 1 ? n_l - 1 : 0), autos = 0;
+            for (int k = 0; k < n_l; k++) {
+                total += ln[k].main + ln[k].m[0] + ln[k].m[1];
+                autos += ln[k].am[0] + ln[k].am[1];
+            }
+            int freesp = cw - total, extra_gap = 0, lead = 0;
+            int jc = st->justify;
+            if (rev) jc = jc == FA_END ? FA_START : fa_start(jc) ? FA_END : jc;
+            if (freesp > 0) {
+                if (autos == 0) {
+                    if (jc == FA_END) lead = freesp;
+                    else if (jc == FA_CENTER) lead = freesp / 2;
+                    else if (jc == FA_BETWEEN && n_l > 1) extra_gap = freesp / (n_l - 1);
+                    else if (jc == FA_AROUND) { extra_gap = freesp / n_l; lead = extra_gap / 2; }
+                    else if (jc == FA_EVENLY) { extra_gap = freesp / (n_l + 1); lead = extra_gap; }
+                }
+            }
+            int auto_each = autos && freesp > 0 ? freesp / autos : 0, auto_rem = autos && freesp > 0 ? freesp - auto_each * autos : 0;
+            int x = cx + lead;
+            if (rev) x = cx + cw - lead;
+            for (int kk = 0; kk < n_l; kk++) {
+                FItem *it = &ln[rev ? n_l - 1 - kk : kk];
+                int ms = it->m[0], me = it->m[1];
+                if (it->am[0]) { ms += auto_each + (auto_rem > 0 ? 1 : 0); if (auto_rem > 0) auto_rem--; }
+                if (it->am[1]) { me += auto_each + (auto_rem > 0 ? 1 : 0); if (auto_rem > 0) auto_rem--; }
+                int left;
+                if (rev) { left = x - ms - it->main; x = left - me - gap_m - extra_gap; } /* reverse: the start margin is on the right */
+                else { left = x + ms; x += ms + it->main + me + gap_m + extra_gap; }
+                /* cross position and stretching */
+                int al = it->node && it->st->align_self != FA_AUTO ? it->st->align_self : st->align_items;
+                int top_m = it->m[2], bot_m = it->m[3], ty;
+                int avail = cross - it->cross - top_m - bot_m;
+                bool stretch = (al == FA_AUTO || al == FA_STRETCH) && !it->am[2] && !it->am[3] && (!it->node || (it->st->height.kind == L_AUTO && !it->repl));
+                if (it->am[2] || it->am[3]) {
+                    if (it->am[2] && it->am[3]) ty = y + top_m + avail / 2;
+                    else if (it->am[2]) ty = y + top_m + avail;
+                    else ty = y + top_m;
+                } else if (stretch && avail > 0 && it->node) {
+                    int nh = cross - top_m - bot_m;
+                    if (it->st->display == DSP_FLEX && L.relayouts < 4000) {
+                        L.relayouts++;
+                        BlockOut bo;
+                        L.forced_h = nh;
+                        it->box = lay_any(it->node, 0, 0, cw, it->main, false, &bo);
+                        L.forced_h = -1;
+                    } else it->box->h = nh;
+                    ty = y + top_m;
+                } else if (al == FA_END) ty = y + top_m + avail;
+                else if (al == FA_CENTER) ty = y + top_m + avail / 2;
+                else if (al == FA_BASELINE) ty = y + line_asc - ((it->box->baseline > 0 ? it->box->baseline : it->box->h));
+                else ty = y + top_m;
+                shift_box(it->box, left - it->box->x, ty - it->box->y);
+                add_child(b, it->box);
+            }
+            y += cross;
+            nlines++;
+            i = j;
+            if (i < cnt) y += gap_c;
+        }
+        free(v);
+        return y;
+    }
+    /* ---- column: lay items out at their cross size, then distribute the height ---- */
+    int total = 0;
+    for (int i = 0; i < cnt; i++) {
+        FItem *it = &v[i];
+        int al = it->node && it->st->align_self != FA_AUTO ? it->st->align_self : st->align_items;
+        bool stretch = (al == FA_AUTO || al == FA_STRETCH) && !it->am[2] && !it->am[3] && (!it->node || it->st->width.kind == L_AUTO);
+        int room = cw - it->m[2] - it->m[3];
+        if (it->text) {
+            Items its = {0};
+            its.last_space = true;
+            add_text(&its, it->text);
+            Box *bx = new_box(BK_BLOCK, NULL, (Style *)css_default_style());
+            bool fl = true; int lb = 0;
+            int hh = lay_lines(bx, &its, 0, 0, room, n->style, &fl, &lb);
+            free(its.v);
+            bx->w = room; bx->h = hh; bx->baseline = lb;
+            it->box = bx;
+        } else if (it->repl) {
+            Dims d;
+            it->box = replaced_box(it->node, it->st, cw, &d);
+        } else {
+            BlockOut bo;
+            it->box = lay_any(it->node, 0, 0, cw, stretch ? room : -1, !stretch, &bo);
+        }
+        int hpadv = it->node ? px_of(it->st->padding[S_TOP], cw) + px_of(it->st->padding[S_BOTTOM], cw) + it->st->border_w[S_TOP] + it->st->border_w[S_BOTTOM] : 0;
+        it->cross = it->box->w;
+        it->basis = it->box->h;
+        it->minm = it->node && !it->st->overflow_hidden ? it->box->h : 0;
+        if (it->node && it->st->flex_basis.kind == L_PX) it->basis = px_of(it->st->flex_basis, def_h >= 0 ? def_h : 0) + (it->st->box_sizing_border ? 0 : hpadv);
+        total += it->basis + it->m[0] + it->m[1];
+    }
+    int space = def_h >= 0 ? def_h : min_h > total ? min_h : -1;
+    int measured = total + gap_m * (cnt > 1 ? cnt - 1 : 0);
+    if (space < 0) space = measured;
+    flex_resolve(v, cnt, space, gap_m);
+    int used = gap_m * (cnt > 1 ? cnt - 1 : 0), autos = 0;
+    for (int i = 0; i < cnt; i++) { used += v[i].main + v[i].m[0] + v[i].m[1]; autos += v[i].am[0] + v[i].am[1]; }
+    int freesp = space - used, lead = 0, extra_gap = 0;
+    int jc = st->justify;
+    if (rev) jc = jc == FA_END ? FA_START : fa_start(jc) ? FA_END : jc;
+    if (freesp > 0 && !autos) {
+        if (jc == FA_END) lead = freesp;
+        else if (jc == FA_CENTER) lead = freesp / 2;
+        else if (jc == FA_BETWEEN && cnt > 1) extra_gap = freesp / (cnt - 1);
+        else if (jc == FA_AROUND) { extra_gap = freesp / cnt; lead = extra_gap / 2; }
+        else if (jc == FA_EVENLY) { extra_gap = freesp / (cnt + 1); lead = extra_gap; }
+    }
+    int auto_each = autos && freesp > 0 ? freesp / autos : 0;
+    int pos = top + lead;
+    if (rev) pos = top + space - lead;
+    for (int kk = 0; kk < cnt; kk++) {
+        FItem *it = &v[rev ? cnt - 1 - kk : kk];
+        int ms = it->m[0] + (it->am[0] ? auto_each : 0), me = it->m[1] + (it->am[1] ? auto_each : 0);
+        int ty;
+        if (rev) { pos -= ms + it->main + me; ty = pos + me; pos -= gap_m + extra_gap; }
+        else { ty = pos + ms; pos += ms + it->main + me + gap_m + extra_gap; }
+        if (it->main > it->box->h && it->node) {
+            if (it->st->display == DSP_FLEX && L.relayouts < 4000) {
+                L.relayouts++;
+                BlockOut bo;
+                int al0 = it->st->align_self != FA_AUTO ? it->st->align_self : st->align_items;
+                bool stretch = (al0 == FA_AUTO || al0 == FA_STRETCH) && it->st->width.kind == L_AUTO;
+                L.forced_h = it->main;
+                it->box = lay_any(it->node, 0, 0, cw, stretch ? cw - it->m[2] - it->m[3] : -1, !stretch, &bo);
+                L.forced_h = -1;
+            } else it->box->h = it->main;
+        } else if (it->main > it->box->h) it->box->h = it->main;
+        int al = it->node && it->st->align_self != FA_AUTO ? it->st->align_self : st->align_items;
+        int freec = cw - it->box->w - it->m[2] - it->m[3], tx = cx + it->m[2];
+        if (it->am[2] && it->am[3]) tx = cx + it->m[2] + freec / 2;
+        else if (it->am[2]) tx = cx + it->m[2] + freec;
+        else if (al == FA_END) tx = cx + it->m[2] + freec;
+        else if (al == FA_CENTER) tx = cx + it->m[2] + freec / 2;
+        shift_box(it->box, tx - it->box->x, ty - it->box->y);
+        add_child(b, it->box);
+    }
+    free(v);
+    y = top + (def_h >= 0 ? def_h : used);
+    if (def_h < 0 && min_h > used) y = top + min_h;
+    return y;
+}
+
 static Box *layout_block(Node *n, int x, int y, int cw, int forced_bw, bool shrink, bool bfc, BlockOut *out) {
     Style *st = n->style;
     Box *b = new_box(BK_BLOCK, n, st);
+    b->bg_image = bg_image_for(st);
+    int forced_h = L.forced_h;
+    L.forced_h = -1;
     if (L.depth >= MAX_BOX_DEPTH) { b->x = x; b->y = y; out->bottom_margin = 0; return b; }
     L.depth++;
     int m[4];
@@ -996,13 +1588,16 @@ static Box *layout_block(Node *n, int x, int y, int cw, int forced_bw, bool shri
     int pt = px_of(st->padding[S_TOP], cw), pb = px_of(st->padding[S_BOTTOM], cw);
     int bl = st->border_w[S_LEFT], br = st->border_w[S_RIGHT], bt = st->border_w[S_TOP], bb = st->border_w[S_BOTTOM];
     int hpad = pl + pr + bl + br, content_w;
+    int vpad = pt + pb + bt + bb;
+    int adj = st->box_sizing_border ? hpad : 0; /* what a CSS width includes beyond the content box */
     int ml = m[S_LEFT], mr = m[S_RIGHT];
+    bool is_flex = st->display == DSP_FLEX || st->display == DSP_INLINE_FLEX;
     if (forced_bw >= 0) {
         content_w = forced_bw - hpad;
         ml = mr = 0;
     } else {
         bool auto_l = st->margin[S_LEFT].kind == L_AUTO, auto_r = st->margin[S_RIGHT].kind == L_AUTO;
-        if (st->width.kind != L_AUTO) content_w = px_of(st->width, cw);
+        if (st->width.kind != L_AUTO) content_w = px_of(st->width, cw) - adj;
         else if (shrink) {
             int mn, mx;
             measure_content(n, &mn, &mx);
@@ -1010,8 +1605,8 @@ static Box *layout_block(Node *n, int x, int y, int cw, int forced_bw, bool shri
             content_w = mx < room ? mx : room;
             if (content_w < mn) content_w = mn;
         } else content_w = cw - ml - mr - hpad;
-        if (st->max_width.kind != L_AUTO) { int mw = px_of(st->max_width, cw); if (content_w > mw) content_w = mw; }
-        if (st->min_width.kind != L_AUTO) { int mw = px_of(st->min_width, cw); if (content_w < mw) content_w = mw; }
+        if (st->max_width.kind != L_AUTO) { int mw = px_of(st->max_width, cw) - adj; if (content_w > mw) content_w = mw; }
+        if (st->min_width.kind != L_AUTO) { int mw = px_of(st->min_width, cw) - adj; if (content_w < mw) content_w = mw; }
         int free_w = cw - ml - mr - content_w - hpad;
         if (free_w > 0 && st->width.kind != L_AUTO) {
             if (auto_l && auto_r) { ml = free_w / 2; mr = free_w - ml; }
@@ -1026,27 +1621,71 @@ static Box *layout_block(Node *n, int x, int y, int cw, int forced_bw, bool shri
     b->y = y;
     b->w = content_w + hpad;
     int cx = b->x + bl + pl;
+    /* The height the box is known to have before its content is laid out, for percentages inside it. */
+    int def_h = -1, vadj = st->box_sizing_border ? vpad : 0, parent_pct_h = L.pct_h;
+    if (forced_h >= 0) def_h = forced_h - vpad;
+    else if (st->height.kind == L_PX) def_h = px_of(st->height, 0) - vadj;
+    else if (st->height.kind == L_PCT && parent_pct_h >= 0) def_h = round_i((float)parent_pct_h * st->height.v / 100) - vadj;
+    if (def_h < -1) def_h = 0;
+    int min_h = 0;
+    if (st->min_height.kind == L_PX) min_h = px_of(st->min_height, 0) - vadj;
+    else if (st->min_height.kind == L_PCT && parent_pct_h >= 0) min_h = round_i((float)parent_pct_h * st->min_height.v / 100) - vadj;
+    if (min_h < 0) min_h = 0;
+    bool positioned = st->position != POS_STATIC && L.ncb < MAX_CB;
+    ContainingBlock *cb = NULL;
+    if (positioned) { cb = &L.cbs[L.ncb++]; memset(cb, 0, sizeof(*cb)); }
+    bool own_bfc = bfc || st->overflow_hidden || st->float_ || st->position >= POS_ABSOLUTE || is_flex || st->display == DSP_TABLE_CELL;
+    FloatList mine = {0}, *saved_floats = L.floats;
+    if (own_bfc) L.floats = &mine;
+    L.pct_h = def_h;
     Flow f = {.y = y + bt + pt, .first = true, .first_line = true};
-    bool collapse_top = block_collapses_top(st, bfc);
-    f.absorb_top = collapse_top;
-    layout_children(b, n, cx, content_w, &f);
-    bool collapse_bottom = !bfc && pb == 0 && bb == 0 && st->height.kind == L_AUTO && st->min_height.v == 0 && !st->overflow_hidden;
-    int content_end = f.y;
+    int content_end;
     int own_mb = m[S_BOTTOM];
-    if (collapse_bottom) out->bottom_margin = combine(own_mb, f.pending);
-    else { content_end += f.pending; out->bottom_margin = own_mb; }
+    bool collapse_bottom = false;
+    if (is_flex) {
+        content_end = layout_flex(b, n, cx, content_w, y + bt + pt, def_h, min_h);
+        out->bottom_margin = own_mb;
+    } else {
+        bool collapse_top = block_collapses_top(st, own_bfc);
+        f.absorb_top = collapse_top;
+        layout_children(b, n, cx, content_w, &f);
+        collapse_bottom = !own_bfc && pb == 0 && bb == 0 && st->height.kind == L_AUTO && st->min_height.v == 0 && forced_h < 0 && !st->overflow_hidden;
+        content_end = f.y;
+        if (collapse_bottom) out->bottom_margin = combine(own_mb, f.pending);
+        else { content_end += f.pending; out->bottom_margin = own_mb; }
+        if (own_bfc && mine.n) { int fb = floats_bottom(&mine); if (fb > content_end) content_end = fb; }
+    }
+    L.pct_h = parent_pct_h;
     int content_h = content_end - (y + bt + pt);
-    if (st->height.kind == L_PX) content_h = px_of(st->height, 0);
-    if (st->min_height.kind == L_PX && content_h < px_of(st->min_height, 0)) content_h = px_of(st->min_height, 0);
+    if (def_h >= 0 && !(st->height.kind == L_AUTO && forced_h < 0)) content_h = def_h;
+    if (forced_h >= 0) content_h = def_h;
+    if (st->max_height.kind != L_AUTO && forced_h < 0) {
+        int mh = st->max_height.kind == L_PCT ? (parent_pct_h >= 0 ? round_i((float)parent_pct_h * st->max_height.v / 100) : -1) : px_of(st->max_height, 0);
+        if (mh >= 0 && content_h > mh - vadj) content_h = mh - vadj;
+    }
+    if (content_h < min_h) content_h = min_h;
+    if (content_h < 0) content_h = 0;
     b->h = bt + pt + content_h + pb + bb;
+    free(mine.v);
+    L.floats = saved_floats;
     if (st->display == DSP_LIST_ITEM) {
         b->marker = st->list_style != LS_NONE;
         b->list_index = list_ordinal(n);
     }
     int fb = first_baseline(b, b);
-    b->baseline = st->display == DSP_INLINE_BLOCK ? (last_baseline_of(b, b) >= 0 ? last_baseline_of(b, b) : b->h) : (fb >= 0 ? fb : pt + bt + 12);
+    b->baseline = st->display == DSP_INLINE_BLOCK || st->display == DSP_INLINE_FLEX ? (last_baseline_of(b, b) >= 0 ? last_baseline_of(b, b) : b->h) : (fb >= 0 ? fb : pt + bt + 12);
     if (st->display == DSP_LIST_ITEM) b->baseline = fb >= 0 ? fb : bt + pt + 12;
     b->ink_b = b->y + b->h;
+    if (positioned) {
+        L.ncb--;
+        resolve_abs(cb, b, b->x + bl, b->y + bt, b->w - bl - br, b->h - bt - bb);
+        if (st->position == POS_RELATIVE) {
+            int dx = st->inset[S_LEFT].kind != L_AUTO ? px_of(st->inset[S_LEFT], cw) : st->inset[S_RIGHT].kind != L_AUTO ? -px_of(st->inset[S_RIGHT], cw) : 0;
+            int dy = st->inset[S_TOP].kind != L_AUTO && st->inset[S_TOP].kind != L_PCT ? px_of(st->inset[S_TOP], 0)
+                     : st->inset[S_BOTTOM].kind != L_AUTO && st->inset[S_BOTTOM].kind != L_PCT ? -px_of(st->inset[S_BOTTOM], 0) : 0;
+            if (dx || dy) shift_box(b, dx, dy);
+        }
+    }
     L.depth--;
     return b;
 }
@@ -1073,7 +1712,16 @@ static Box *layout_table(Node *n, int x, int y, int cw, BlockOut *out) {
     if (st->width.kind != L_AUTO) {
         target = px_of(st->width, cw) - hextra;
         if (target < mn) target = mn;
-    } else target = mx < room ? mx : room;
+    } else {
+        target = mx < room ? mx : room;
+        float pct = 0;
+        int others = 0;
+        for (int c = 0; c < t->ncols; c++) { if (t->colpct[c] > 0) pct += t->colpct[c]; else others += t->colmax[c]; }
+        if (pct > 0 && pct < 100) { /* percentage columns make the table as wide as it takes for them to hold their share */
+            int need = (int)((float)others * 100 / (100 - pct)) + t->spacing * (t->ncols + 1);
+            if (need > target) target = need < room ? need : room;
+        }
+    }
     if (target < mn) target = mn;
     if (st->max_width.kind == L_PX && target > round_i(st->max_width.v) - hextra) target = round_i(st->max_width.v) - hextra;
     if (target < mn) target = mn;
@@ -1258,8 +1906,11 @@ void page_layout(Page *p, int vw, int vh) {
     L.gen = ++d->layout_gen;
     L.depth = 0;
     BlockOut out = {0};
+    L.ncb = 1; L.vw = vw; L.vh = vh; L.pct_h = vh; L.forced_h = -1; L.floats = NULL; L.relayouts = 0;
+    memset(&L.cbs[0], 0, sizeof(L.cbs[0]));
     if (d->html->style) {
         Box *root = layout_block(d->html, 0, 0, vw, -1, false, true, &out);
+        resolve_abs(&L.cbs[0], root, 0, 0, vw, vh);
         lay->root = root;
         finalize(root);
         lay->height = root->h + (out.bottom_margin > 0 ? out.bottom_margin : 0);

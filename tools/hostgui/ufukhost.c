@@ -1,5 +1,6 @@
 /* Host test tool for the Ufuk engine, no desktop needed.
  *   ufukhost render page.html out.ppm [width height scroll]   lay out and paint one page
+ *   (set PZ_PAGE_URL to give the page an address, PZ_FAKE_WEB=dir to replay a saved site, see tlsstub.c)
  *   ufukhost fuzz seed rounds page.html...                    feed mutated and truncated pages through
  *                                                             parser, CSS, layout, painting and forms
  * Run it from an empty scratch directory (the host kernel stub keeps its mailbox files there) with
@@ -32,7 +33,7 @@ static void stub_dialog(void *ctx, int kind, const char *message, const char *in
 }
 
 static Page *load(const char *data, size_t len, int width, int height) {
-    Page *p = page_new("Sistem:/Ayarlar/ufuk-test/x.html");
+    Page *p = page_new(getenv("PZ_PAGE_URL") ? getenv("PZ_PAGE_URL") : "Sistem:/Ayarlar/ufuk-test/x.html");
     page_set_html(p, data, len, NULL);
     page_fetch_styles(p);
     page_layout(p, width, height);
@@ -57,6 +58,9 @@ static JsPage *run_scripts(Page *p, int width, int height, int ms, bool show, bo
     }
     page_layout(p, width, height);
     if (show) {
+        const JsOutcome *o = js_outcome(js);
+        if (o->nav) printf("[yönlendirme] %s\n", o->nav_url);
+        if (o->push_mode) printf("[pushState] %s\n", o->push_url);
         for (int i = 0; i < js_console_count(js); i++) {
             static const char *const names[] = {"log", "info", "uyarı", "hata", ">", "="};
             const JsConsoleLine *l = js_console_line(js, i);

@@ -62,6 +62,44 @@ static void paint_background_and_border(Canvas c, Rect r, const Style *st) {
     }
 }
 
+/* Draws a background image over the padding box of r: size, position and repeat as styled. */
+static void paint_bg_image(Canvas c, Rect r, const Style *st, Image *im) {
+    if (!im || !im->px || im->w <= 0 || im->h <= 0) return;
+    Rect area = BOX(r.x + st->border_w[S_LEFT], r.y + st->border_w[S_TOP], r.w - st->border_w[S_LEFT] - st->border_w[S_RIGHT],
+                    r.h - st->border_w[S_TOP] - st->border_w[S_BOTTOM]);
+    if (area.w <= 0 || area.h <= 0) return;
+    int iw = im->nw ? im->nw : im->w, ih = im->nh ? im->nh : im->h;
+    int tw = iw, th = ih;
+    if (st->bg_size_mode) {
+        float sx = (float)area.w / (float)iw, sy = (float)area.h / (float)ih;
+        float s = st->bg_size_mode == 1 ? (sx > sy ? sx : sy) : (sx < sy ? sx : sy);
+        tw = (int)((float)iw * s + 0.5f); th = (int)((float)ih * s + 0.5f);
+    } else if (st->bg_size[0].kind != L_AUTO || st->bg_size[1].kind != L_AUTO) {
+        int w = st->bg_size[0].kind == L_PX ? (int)(st->bg_size[0].v + 0.5f) : st->bg_size[0].kind == L_PCT ? (int)((float)area.w * st->bg_size[0].v / 100) : -1;
+        int h = st->bg_size[1].kind == L_PX ? (int)(st->bg_size[1].v + 0.5f) : st->bg_size[1].kind == L_PCT ? (int)((float)area.h * st->bg_size[1].v / 100) : -1;
+        if (w < 0) w = h >= 0 ? (int)((int64_t)iw * h / ih) : iw;
+        if (h < 0) h = (int)((int64_t)ih * w / iw);
+        tw = w; th = h;
+    }
+    if (tw <= 0 || th <= 0 || tw > 4096 || th > 4096) return;
+    int ox = st->bg_pos[0].kind == L_PCT ? (int)((float)(area.w - tw) * st->bg_pos[0].v / 100) : (int)st->bg_pos[0].v;
+    int oy = st->bg_pos[1].kind == L_PCT ? (int)((float)(area.h - th) * st->bg_pos[1].v / 100) : (int)st->bg_pos[1].v;
+    bool rx = st->bg_repeat == 0 || st->bg_repeat == 1, ry = st->bg_repeat == 0 || st->bg_repeat == 2;
+    Canvas cc = clipped(c, area);
+    int x0 = area.x + ox, y0 = area.y + oy;
+    if (rx) x0 -= ((x0 - area.x) / tw + ((x0 - area.x) % tw > 0)) * tw; /* first tile at or left of the area */
+    if (ry) y0 -= ((y0 - area.y) / th + ((y0 - area.y) % th > 0)) * th;
+    int count = 0;
+    for (int y = y0; y < area.y + area.h && count < 4000; y += th) {
+        for (int x = x0; x < area.x + area.w && count < 4000; x += tw) {
+            count++;
+            if (x + tw > area.x && y + th > area.y) image_draw(cc, im, BOX(x, y, tw, th));
+            if (!rx) break;
+        }
+        if (!ry) break;
+    }
+}
+
 /* ---------------------------------------------------------------- list markers */
 
 static void roman(int n, bool upper, char *out, size_t size) {
@@ -114,6 +152,7 @@ static void chevron(Canvas c, int x, int y, Color color) {
     line(c, x + 4, y + 5, x + 8, y + 1, color);
 }
 
+static int px_of_padding(const Style *st, int side);
 static void paint_control(Canvas c, const Box *b) {
     Node *n = b->node;
     const Style *st = b->style;
@@ -138,13 +177,22 @@ static void paint_control(Canvas c, const Box *b) {
         return;
     }
     bool button = kind == CT_BUTTON || kind == CT_SUBMIT || kind == CT_RESET || kind == CT_FILE;
-    bool primary = kind == CT_SUBMIT && !st->has_bg;
-    Color bg = st->has_bg ? st->bg : button ? (primary ? ACCENT : 0xf5f5f5) : WHITE;
-    Color border = button ? (primary ? ACCENT : 0xc4c4c4) : 0x8a8a8a;
-    if (st->border_w[0] && st->border_style[0] != BS_NONE) border = resolve_color(st->border_color[0], st);
-    rounded(c, r, st->radius > 0 ? (st->radius > r.h / 2 ? r.h / 2 : st->radius) : 4, bg, border);
+    bool primary = kind == CT_SUBMIT && !st->bg_set;
+    if (st->bg_set && st->border_set) { /* the page styles the whole control */
+        paint_background_and_border(c, r, st);
+        paint_bg_image(c, r, st, b->bg_image);
+    } else {
+        Color bg = st->has_bg ? st->bg : button ? (primary ? ACCENT : 0xf5f5f5) : WHITE;
+        Color border = button ? (primary ? ACCENT : 0xc4c4c4) : 0x8a8a8a;
+        if (st->border_w[0] && st->border_style[0] != BS_NONE) border = resolve_color(st->border_color[0], st);
+        rounded(c, r, st->radius > 0 ? (st->radius > r.h / 2 ? r.h / 2 : st->radius) : 4, bg, border);
+        if (st->bg_set) paint_bg_image(c, r, st, b->bg_image);
+    }
     if (!button) fill(c, BOX(r.x + 3, r.y + r.h - 2, r.w - 6, focused ? 2 : 1), focused ? ACCENT : 0x8a8a8a);
-    Canvas tc = clipped(c, BOX(r.x + 6, r.y + 1, r.w - 12, r.h - 2));
+    int il = px_of_padding(st, S_LEFT) + st->border_w[S_LEFT], ir = px_of_padding(st, S_RIGHT) + st->border_w[S_RIGHT];
+    if (il < 8) il = 8;
+    if (ir < 6) ir = 6;
+    Canvas tc = clipped(c, BOX(r.x + il - 2, r.y + 1, r.w - il - ir + 2, r.h - 2));
     int asc = webfont_ascent(font), desc = webfont_descent(font);
     int lh = asc + desc + 4;
     int base = r.y + (r.h + asc - desc) / 2;
@@ -158,7 +206,7 @@ static void paint_control(Canvas c, const Box *b) {
     }
     if (kind == CT_SELECT) {
         const char *label = control_label(n);
-        webfont_draw(clipped(c, BOX(r.x + 6, r.y + 1, r.w - 30, r.h - 2)), r.x + 8, base, font, ink, label, strlen(label));
+        webfont_draw(clipped(c, BOX(r.x + 6, r.y + 1, r.w - 30, r.h - 2)), r.x + il, base, font, ink, label, strlen(label));
         chevron(c, r.x + r.w - 20, r.y + r.h / 2 - 3, 0x424242);
         return;
     }
@@ -187,26 +235,26 @@ static void paint_control(Canvas c, const Box *b) {
             while (*e && *e != '\n') e++;
             int y = r.y + 6 + line_no * lh + asc;
             if (y - asc > r.y + r.h) break;
-            webfont_draw(tc, r.x + 8, y, font, ink, p, (size_t)(e - p));
+            webfont_draw(tc, r.x + il, y, font, ink, p, (size_t)(e - p));
             if (focused && caret >= (int)(p - value) && caret <= (int)(e - value))
-                fill(c, BOX(r.x + 8 + webfont_width(font, p, (size_t)(caret - (int)(p - value))), y - asc, 1, asc + desc), ACCENT);
+                fill(c, BOX(r.x + il + webfont_width(font, p, (size_t)(caret - (int)(p - value))), y - asc, 1, asc + desc), ACCENT);
             if (!*e) break;
             p = e + 1;
             line_no++;
         }
         if (!vl && !focused) {
             const char *ph = dom_get_attr(n, "placeholder");
-            if (ph) webfont_draw(tc, r.x + 8, r.y + 6 + asc, font, 0x757575, ph, strlen(ph));
+            if (ph) webfont_draw(tc, r.x + il, r.y + 6 + asc, font, 0x757575, ph, strlen(ph));
         }
     } else {
-        int caret_x = webfont_width(font, value, (size_t)caret), off = 0, room = r.w - 20;
+        int caret_x = webfont_width(font, value, (size_t)caret), off = 0, room = r.w - il - ir - 6;
         if (focused && caret_x > room) off = caret_x - room;
-        if (vl) webfont_draw(tc, r.x + 8 - off, base, font, ink, value, vl);
+        if (vl) webfont_draw(tc, r.x + il - off, base, font, ink, value, vl);
         else if (!focused) {
             const char *ph = dom_get_attr(n, "placeholder");
-            if (ph) webfont_draw(tc, r.x + 8, base, font, 0x757575, ph, strlen(ph));
+            if (ph) webfont_draw(tc, r.x + il, base, font, 0x757575, ph, strlen(ph));
         }
-        if (focused) fill(c, BOX(r.x + 8 + caret_x - off, r.y + (r.h - (asc + desc)) / 2, 1, asc + desc), ACCENT);
+        if (focused) fill(c, BOX(r.x + il + caret_x - off, r.y + (r.h - (asc + desc)) / 2, 1, asc + desc), ACCENT);
     }
     free(masked);
 }
@@ -258,6 +306,7 @@ static void paint_box(Canvas c, Box *b) {
         if (st && !st->hidden && !skip_bg) {
             Rect r = BOX(b->x + P.ox, b->y + P.oy, b->w, b->h);
             paint_background_and_border(c, r, st);
+            paint_bg_image(c, r, st, b->bg_image);
         }
         Canvas cc = c;
         if (st && st->overflow_hidden) cc = clipped(c, BOX(b->x + P.ox, b->y + P.oy, b->w, b->h));
@@ -271,6 +320,17 @@ static void paint_box(Canvas c, Box *b) {
         break;
     case BK_TEXT: paint_text(c, b); break;
     case BK_IMAGE: paint_image(c, b); break;
+    case BK_SVG: {
+        const Style *st = b->style;
+        if (st->hidden || b->w <= 0 || b->h <= 0) break;
+        Rect outer = BOX(b->x + P.ox, b->y + P.oy, b->w, b->h);
+        if (st->has_bg || st->border_w[0] || st->border_w[1] || st->border_w[2] || st->border_w[3]) paint_background_and_border(c, outer, st);
+        Rect in = BOX(outer.x + px_of_padding(st, S_LEFT) + st->border_w[S_LEFT], outer.y + px_of_padding(st, S_TOP) + st->border_w[S_TOP],
+                      outer.w - px_of_padding(st, S_LEFT) - px_of_padding(st, S_RIGHT) - st->border_w[S_LEFT] - st->border_w[S_RIGHT],
+                      outer.h - px_of_padding(st, S_TOP) - px_of_padding(st, S_BOTTOM) - st->border_w[S_TOP] - st->border_w[S_BOTTOM]);
+        svg_paint(clipped(c, in), b->node, in, st->color);
+        break;
+    }
     case BK_CONTROL: if (!b->style->hidden) paint_control(c, b); break;
     }
 }

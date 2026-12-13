@@ -89,6 +89,159 @@ static int conn_open(const struct url *u, struct conn *c, char *error, size_t es
     return 0;
 }
 
+/* ---- cookies: one jar for the whole process, shared by every request and by scripts ---- */
+
+struct cookie {
+    char name[128], value[1024], domain[128], path[256];
+    bool secure, httponly, host_only;
+    int64_t expires;                /* uptime in ms; 0 for a session cookie */
+};
+enum { MAX_COOKIES = 300 };
+static struct cookie jar[MAX_COOKIES];
+static int njar;
+
+static int64_t days_from_civil(int64_t y, int m, int d) {
+    y -= m <= 2;
+    int64_t era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400;
+    int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+/* "Sun, 13 Dec 2026 18:00:07 GMT" or "Sun, 13-Dec-2026 18:00:07 GMT" as seconds since 1970; -1 if unreadable. */
+static int64_t parse_http_date(const char *s) {
+    static const char *const months[] = {"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"};
+    const char *c = strchr(s, ',');
+    c = c ? c + 1 : s;
+    while (*c == ' ') c++;
+    int day = 0, year = 0, month = 0, h = 0, m = 0, sec = 0;
+    while (*c >= '0' && *c <= '9') day = day * 10 + (*c++ - '0');
+    while (*c == ' ' || *c == '-') c++;
+    for (int i = 0; i < 12; i++) if (lower_prefix(c, months[i])) month = i + 1;
+    if (!month) return -1;
+    c += 3;
+    while (*c && !(*c >= '0' && *c <= '9')) c++;
+    while (*c >= '0' && *c <= '9') year = year * 10 + (*c++ - '0');
+    if (year < 70) year += 2000; else if (year < 100) year += 1900;
+    while (*c == ' ') c++;
+    while (*c >= '0' && *c <= '9') h = h * 10 + (*c++ - '0');
+    if (*c == ':') c++;
+    while (*c >= '0' && *c <= '9') m = m * 10 + (*c++ - '0');
+    if (*c == ':') c++;
+    while (*c >= '0' && *c <= '9') sec = sec * 10 + (*c++ - '0');
+    return days_from_civil(year, month, day) * 86400 + h * 3600 + m * 60 + sec;
+}
+
+static int64_t wall_epoch(void) {
+    struct prizma_time t;
+    if (wall_time(&t) < 0) return -1;
+    return days_from_civil(t.year, t.month, t.day) * 86400 + t.hour * 3600 + t.minute * 60 + t.second;
+}
+
+static void cookie_drop(int i) { jar[i] = jar[--njar]; }
+
+static bool host_matches(const char *host, const char *domain, bool host_only) {
+    if (!strcmp(host, domain)) return true;
+    if (host_only) return false;
+    size_t h = strlen(host), d = strlen(domain);
+    return h > d && host[h - d - 1] == '.' && !strcmp(host + h - d, domain);
+}
+
+static bool path_matches(const char *request, const char *cookie) {
+    size_t n = strlen(cookie);
+    if (strncmp(request, cookie, n)) return false;
+    return request[n] == 0 || cookie[n - 1] == '/' || request[n] == '/' || request[n] == '?';
+}
+
+/* now_ref: the server's idea of "now" in epoch seconds (its Date header, or our clock), so an Expires
+ * date is turned into a lifetime without trusting our own clock zone. */
+static void cookie_store(const struct url *u, const char *line, bool script, int64_t now_ref) {
+    struct cookie c;
+    memset(&c, 0, sizeof(c));
+    const char *semi = strchr(line, ';');
+    size_t first = semi ? (size_t)(semi - line) : strlen(line);
+    const char *eq = memchr(line, '=', first);
+    if (!eq) return;
+    while (line < eq && *line == ' ') line++;
+    size_t nl = (size_t)(eq - line), vl = first - nl - 1;
+    if (!nl || nl >= sizeof(c.name) || vl >= sizeof(c.value)) return;
+    memcpy(c.name, line, nl);
+    memcpy(c.value, eq + 1, vl);
+    while (vl && c.value[vl - 1] == ' ') c.value[--vl] = 0;
+    snprintf(c.domain, sizeof(c.domain), "%s", u->host);
+    c.host_only = true;
+    const char *last = strrchr(u->path, '/');
+    size_t dir = last ? (size_t)(last - u->path) : 0;
+    if (!dir) snprintf(c.path, sizeof(c.path), "/"); else snprintf(c.path, sizeof(c.path), "%.*s", (int)dir, u->path);
+    int64_t max_age = -1, expires = -1;
+    for (const char *a = semi; a && *a;) {
+        a++;
+        while (*a == ' ') a++;
+        const char *end = strchr(a, ';');
+        size_t al = end ? (size_t)(end - a) : strlen(a);
+        char attr[300];
+        snprintf(attr, sizeof(attr), "%.*s", (int)(al < sizeof(attr) - 1 ? al : sizeof(attr) - 1), a);
+        char *v = (char *)strchr(attr, '=');
+        if (v) *v++ = 0;
+        if (lower_prefix(attr, "domain") && v && *v) {
+            if (*v == '.') v++;
+            if (!host_matches(u->host, v, false)) return; /* a page cannot set cookies for another site */
+            snprintf(c.domain, sizeof(c.domain), "%s", v);
+            for (char *q = c.domain; *q; q++) if (*q >= 'A' && *q <= 'Z') *q = (char)(*q + 32);
+            c.host_only = false;
+        } else if (lower_prefix(attr, "path") && v && *v == '/') snprintf(c.path, sizeof(c.path), "%s", v);
+        else if (lower_prefix(attr, "max-age") && v) max_age = atoi(v);
+        else if (lower_prefix(attr, "expires") && v) expires = parse_http_date(v);
+        else if (lower_prefix(attr, "secure")) c.secure = true;
+        else if (lower_prefix(attr, "httponly")) c.httponly = !script;
+        a = end;
+    }
+    if (c.secure && !u->https && script) return;
+    int64_t now = uptime();
+    bool remove = false;
+    if (max_age >= 0) { if (max_age == 0) remove = true; else c.expires = now + max_age * 1000; }
+    else if (expires >= 0 && now_ref >= 0) { if (expires <= now_ref) remove = true; else c.expires = now + (expires - now_ref) * 1000; }
+    for (int i = 0; i < njar; i++)
+        if (!strcmp(jar[i].name, c.name) && !strcmp(jar[i].domain, c.domain) && !strcmp(jar[i].path, c.path)) {
+            if (jar[i].httponly && script) return;
+            cookie_drop(i);
+            break;
+        }
+    if (remove) return;
+    if (njar == MAX_COOKIES) cookie_drop(0);
+    jar[njar++] = c;
+}
+
+void net_cookie_set(const char *url, const char *set_cookie, bool from_script) {
+    struct url u;
+    if (!parse_url(url, &u) || u.file) return;
+    cookie_store(&u, set_cookie, from_script, wall_epoch());
+}
+
+static size_t cookie_header(const struct url *u, bool script, char *out, size_t size) {
+    size_t n = 0;
+    int64_t now = uptime();
+    out[0] = 0;
+    for (int pass = 0; pass < 2; pass++) /* longer paths first, as the standard asks */
+        for (int i = 0; i < njar; i++) {
+            struct cookie *c = &jar[i];
+            if (c->expires && c->expires <= now) { cookie_drop(i--); continue; }
+            if (!host_matches(u->host, c->domain, c->host_only) || !path_matches(u->path, c->path)) continue;
+            if ((c->secure && !u->https) || (script && c->httponly)) continue;
+            if ((strlen(c->path) > 1) != (pass == 0)) continue;
+            size_t add = strlen(c->name) + strlen(c->value) + 3;
+            if (n + add >= size) continue;
+            n += (size_t)snprintf(out + n, size - n, "%s%s=%s", n ? "; " : "", c->name, c->value);
+        }
+    return n;
+}
+
+size_t net_cookie_header(const char *url, bool for_script, char *out, size_t size) {
+    struct url u;
+    out[0] = 0;
+    if (!parse_url(url, &u) || u.file) return 0;
+    return cookie_header(&u, for_script, out, size);
+}
+
 /* ---- HTTP ---- */
 
 static const char *header(const char *headers, const char *name) {
@@ -103,6 +256,11 @@ static const char *header(const char *headers, const char *name) {
         if (line) line++;
     }
     return NULL;
+}
+
+static const char *uf_skip(const char *s) {
+    while (*s == ' ' || *s == '\t') s++;
+    return s;
 }
 
 static void copy_value(char *out, size_t size, const char *v) {
@@ -175,11 +333,13 @@ static int request(const char *method, const char *url, const char *ctype, const
     struct conn c;
     int r = conn_open(&u, &c, out->error, sizeof(out->error));
     if (r < 0) return r;
-    char head[2048];
+    char head[6144];
     int n = snprintf(head, sizeof(head),
                      "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: " USER_AGENT "\r\nAccept: text/html,*/*;q=0.8\r\n"
                      "Accept-Language: tr-TR,tr;q=0.9,en;q=0.7\r\nAccept-Encoding: identity\r\nConnection: close\r\n",
                      method, u.path, u.host);
+    char cookies[4096];
+    if (cookie_header(&u, false, cookies, sizeof(cookies))) n += snprintf(head + n, sizeof(head) - (size_t)n, "Cookie: %s\r\n", cookies);
     if (body) n += snprintf(head + n, sizeof(head) - (size_t)n, "Content-Type: %s\r\nContent-Length: %lu\r\n", ctype, (unsigned long)blen);
     n += snprintf(head + n, sizeof(head) - (size_t)n, "\r\n");
     if (conn_write(&c, head, (size_t)n) < 0 || (body && blen && conn_write(&c, body, blen) < 0)) {
@@ -214,6 +374,16 @@ static int request(const char *method, const char *url, const char *ctype, const
     *end = 0;
     const char *sp = strchr(buf, ' ');
     out->status = sp ? atoi(sp + 1) : 0;
+    {   /* Set-Cookie may appear many times; header() would only find the first */
+        const char *date = header(buf, "date");
+        int64_t ref = date ? parse_http_date(date) : wall_epoch();
+        for (const char *line = strchr(buf, '\n'); line; line = strchr(line + 1, '\n'))
+            if (lower_prefix(line + 1, "set-cookie:")) {
+                char one[1400];
+                copy_value(one, sizeof(one), uf_skip(line + 12));
+                cookie_store(&u, one, false, ref);
+            }
+    }
     const char *loc = header(buf, "location");
     if (out->status >= 300 && out->status < 400 && loc && redirects < 8) {
         char next[1024], location[1024];

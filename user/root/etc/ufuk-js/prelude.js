@@ -802,9 +802,25 @@ def(G, "history", {
   pushState(s, t, u) { histState = s; if (u != null) $.pushState(String(u), 0); },
   replaceState(s, t, u) { histState = s; if (u != null) $.pushState(String(u), 1); },
 });
-def(G, "navigator", { userAgent: "Mozilla/5.0 (Prizma; x86_64) Ufuk/0.5", language: "tr-TR", languages: ["tr-TR", "tr", "en"], platform: "Prizma",
+def(G, "navigator", { userAgent: "Mozilla/5.0 (Prizma; x86_64) Ufuk/0.5", webdriver: false, product: "Gecko", productSub: "20100101", plugins: [], mimeTypes: [], language: "tr-TR", languages: ["tr-TR", "tr", "en"], platform: "Prizma",
   onLine: true, cookieEnabled: true, vendor: "Ufuk", appName: "Netscape", appVersion: "5.0", hardwareConcurrency: 1, maxTouchPoints: 0, doNotTrack: null,
   sendBeacon: () => true, clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve("") }, serviceWorker: undefined });
+{
+  class MessagePort {
+    constructor() { this.onmessage = null; this._other = null; this._ls = []; }
+    postMessage(data) {
+      const o = this._other;
+      if (!o) return;
+      setTimeout(() => { const ev = { data, target: o, currentTarget: o, type: "message" }; if (typeof o.onmessage === "function") o.onmessage(ev); for (const f of o._ls.slice()) f(ev); }, 0);
+    }
+    addEventListener(t, f) { if (t === "message") this._ls.push(f); }
+    removeEventListener(t, f) { this._ls = this._ls.filter((x) => x !== f); }
+    start() {}
+    close() {}
+  }
+  def(G, "MessagePort", MessagePort);
+  def(G, "MessageChannel", class MessageChannel { constructor() { this.port1 = new MessagePort(); this.port2 = new MessagePort(); this.port1._other = this.port2; this.port2._other = this.port1; } });
+}
 def(G, "screen", { get width() { return $.viewport()[0]; }, get height() { return $.viewport()[1]; }, get availWidth() { return $.viewport()[0]; }, get availHeight() { return $.viewport()[1]; }, colorDepth: 24, pixelDepth: 24 });
 for (const [k, g] of [["innerWidth", () => $.viewport()[0]], ["innerHeight", () => $.viewport()[1]], ["outerWidth", () => $.viewport()[0]], ["outerHeight", () => $.viewport()[1]],
   ["scrollX", () => 0], ["pageXOffset", () => 0], ["scrollY", () => $.viewport()[3]], ["pageYOffset", () => $.viewport()[3]]])

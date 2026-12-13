@@ -1119,7 +1119,9 @@ static int control_caret_at(Node *n, Rect r, int px, int py) {
     }
     int end = start;
     while (value[end] && value[end] != '\n') end++;
-    int rel = px - r.x - 8, best = start;
+    int inset = n->style ? (int)(n->style->padding[S_LEFT].kind == L_PX ? n->style->padding[S_LEFT].v + 0.5f : 0) + n->style->border_w[S_LEFT] : 0;
+    if (inset < 8) inset = 8; /* the same inset the control paints its text at */
+    int rel = px - r.x - inset, best = start;
     for (int i = start; i <= end;) {
         if (webfont_width(font, value + start, (size_t)(i - start)) > rel) break;
         best = i;

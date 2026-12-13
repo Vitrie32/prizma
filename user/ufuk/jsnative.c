@@ -54,46 +54,8 @@ static char *lower_arg(JSContext *ctx, JSValueConst v) {
 
 /* ---------------------------------------------------------------- cookies and storage */
 
-typedef struct { char origin[200]; char *name[32], *value[32]; int n; } CookieJar;
-static CookieJar jars[16];
-
-static CookieJar *jar_for(const char *origin) {
-    CookieJar *free_slot = NULL;
-    for (int i = 0; i < 16; i++) {
-        if (jars[i].origin[0] && !strcmp(jars[i].origin, origin)) return &jars[i];
-        if (!jars[i].origin[0] && !free_slot) free_slot = &jars[i];
-    }
-    if (free_slot) snprintf(free_slot->origin, sizeof(free_slot->origin), "%s", origin);
-    return free_slot;
-}
-
-static void cookie_set(const char *origin, const char *text) {
-    CookieJar *j = jar_for(origin);
-    if (!j) return;
-    char *copy = uf_strdup(text);
-    if (!copy) return;
-    char *attrs = (char *)strchr(copy, ';');
-    bool expire = false;
-    if (attrs) {
-        *attrs++ = 0;
-        const char *ma = uf_memmem_i(attrs, strlen(attrs), "max-age=", 8);
-        if (ma && atoi(ma + 8) <= 0) expire = true;
-        if (uf_memmem_i(attrs, strlen(attrs), "expires=thu, 01 jan 1970", 24)) expire = true;
-    }
-    char *eq = (char *)strchr(copy, '=');
-    if (!eq) { free(copy); return; }
-    *eq = 0;
-    char *name = copy, *value = eq + 1;
-    while (uf_space(*name)) name++;
-    for (int i = 0; i < j->n; i++) if (!strcmp(j->name[i], name)) {
-        free(j->name[i]); free(j->value[i]);
-        j->n--;
-        j->name[i] = j->name[j->n]; j->value[i] = j->value[j->n];
-        break;
-    }
-    if (!expire && j->n < 32) { j->name[j->n] = uf_strdup(name); j->value[j->n] = uf_strdup(value); j->n++; }
-    free(copy);
-}
+/* document.cookie shares libnet's jar with the HTTP requests. A local page gets a jar of its own host name. */
+static const char *cookie_url(const JsPage *js) { return js->local ? "http://yerel/" : js->url; }
 
 typedef struct { char origin[200]; char **key, **value; int n, cap; bool loaded; } Store;
 static Store stores[16];
@@ -205,10 +167,10 @@ static JSValue computed_style(JsPage *js, Node *n) {
     const Style *st = n->style;
     if (!st) return o;
     static const char *const displays[] = {"none", "inline", "block", "inline-block", "list-item", "table", "table-row-group", "table-row",
-                                           "table-cell", "table-caption", "none"};
+                                           "table-cell", "table-caption", "none", "flex", "inline-flex"};
     char buf[64];
     #define SET(name, text) JS_SetPropertyStr(ctx, o, name, str(ctx, text))
-    SET("display", displays[st->display < 11 ? st->display : 0]);
+    SET("display", displays[st->display < 13 ? st->display : 0]);
     SET("visibility", st->hidden ? "hidden" : "visible");
     rgb_string(buf, sizeof(buf), st->color, true); SET("color", buf);
     rgb_string(buf, sizeof(buf), st->bg, st->has_bg); SET("backgroundColor", buf);
@@ -216,7 +178,7 @@ static JSValue computed_style(JsPage *js, Node *n) {
     SET("fontWeight", st->bold ? "700" : "400");
     SET("fontStyle", st->italic ? "italic" : "normal");
     SET("textAlign", st->text_align == A_CENTER ? "center" : st->text_align == A_RIGHT ? "right" : st->text_align == A_JUSTIFY ? "justify" : "left");
-    SET("position", st->fixed ? "fixed" : "static");
+    SET("position", st->position == POS_FIXED ? "fixed" : st->position == POS_ABSOLUTE ? "absolute" : st->position == POS_RELATIVE ? "relative" : "static");
     SET("opacity", "1");
     SET("overflow", st->overflow_hidden ? "hidden" : "visible");
     static const char *const sides[4] = {"Top", "Right", "Bottom", "Left"};
@@ -593,14 +555,11 @@ static JSValue native(JSContext *ctx, JSValueConst this_val, int argc, JSValueCo
     }
     case N_FETCH: return do_fetch(js, ctx, argc, argv);
     case N_COOKIEGET: {
-        CookieJar *j = jar_for(js->origin);
-        Buf b = {0};
-        for (int i = 0; j && i < j->n; i++) { if (i) buf_str(&b, "; "); buf_str(&b, j->name[i]); buf_ch(&b, '='); buf_str(&b, j->value[i]); }
-        JSValue v = str(ctx, b.data);
-        free(b.data);
-        return v;
+        char cookies[4096];
+        net_cookie_header(cookie_url(js), true, cookies, sizeof(cookies));
+        return str(ctx, cookies);
     }
-    case N_COOKIESET: { const char *s = JS_ToCString(ctx, argv[0]); if (s) cookie_set(js->origin, s); JS_FreeCString(ctx, s); return JS_UNDEFINED; }
+    case N_COOKIESET: { const char *s = JS_ToCString(ctx, argv[0]); if (s) net_cookie_set(cookie_url(js), s, true); JS_FreeCString(ctx, s); return JS_UNDEFINED; }
     case N_STORAGE: {
         const char *op = JS_ToCString(ctx, argv[0]), *key = argc > 1 && !JS_IsUndefined(argv[1]) ? JS_ToCString(ctx, argv[1]) : NULL;
         const char *val = argc > 2 && !JS_IsUndefined(argv[2]) ? JS_ToCString(ctx, argv[2]) : NULL;

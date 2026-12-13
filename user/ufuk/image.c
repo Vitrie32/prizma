@@ -66,6 +66,7 @@ static uint32_t *scale(const uint32_t *src, int sw, int sh, int dw, int dh) {
 
 bool image_decode(Image *img, const void *data, size_t len) {
     int w, h, comp;
+    if (svg_decode(img, data, len)) return true;
     if (len > 0x7fffffff || !stbi_info_from_memory(data, (int)len, &w, &h, &comp) || w <= 0 || h <= 0 ||
         (int64_t)w * h > MAX_PIXELS) return false;
     uint8_t *rgba = stbi_load_from_memory(data, (int)len, &w, &h, &comp, 4);
@@ -87,6 +88,7 @@ bool image_decode(Image *img, const void *data, size_t len) {
     img->px = px;
     img->w = w;
     img->h = h;
+    img->nw = img->nh = 0;
     return true;
 }
 

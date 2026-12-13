@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><title>Yerleşim sınaması</title>
+<style>
+body { font-family: sans-serif; margin: 12px; background: #fff; color: #202020; }
+h2 { font-size: 15px; margin: 14px 0 6px; }
+.box { background: #cfe3ff; border: 1px solid #5a8fd8; padding: 6px; }
+.row { display: flex; gap: 8px; background: #eef; padding: 4px; }
+.row > div { background: #bcd; padding: 6px 10px; }
+.grow { flex: 1; }
+.right { margin-left: auto; }
+.center { display: flex; justify-content: center; align-items: center; height: 60px; background: #eef; }
+.between { display: flex; justify-content: space-between; background: #eef; }
+.col { display: flex; flex-direction: column; height: 120px; background: #eef; gap: 4px; width: 200px; }
+.col > div { background: #bcd; padding: 4px; }
+.wrap { display: flex; flex-wrap: wrap; gap: 6px; width: 300px; background: #eef; }
+.wrap > div { background: #bcd; padding: 4px 8px; flex: 0 0 90px; }
+.rel { position: relative; height: 70px; background: #fde9c9; border: 1px solid #d9a35a; }
+.abs { position: absolute; right: 8px; top: 8px; background: #f7a; padding: 4px; }
+.abs2 { position: absolute; left: 10px; bottom: 6px; width: 120px; background: #8c8; padding: 4px; }
+.fl { float: left; width: 90px; height: 60px; background: #fc9; margin: 0 10px 4px 0; }
+.fr { float: right; width: 70px; height: 40px; background: #9cf; margin: 0 0 4px 10px; }
+.cl { clear: both; }
+.bs { width: 200px; padding: 10px; border: 4px solid #36a; background: #def; }
+.bsb { box-sizing: border-box; }
+.pill { display: inline-block; background: #0b57d0; color: #fff; padding: 6px 14px; border-radius: 16px; }
+.hl { background: #ffe08a; padding: 2px 4px; }
+svg { vertical-align: middle; }
+</style></head><body>
+<h2>Esnek kutu: büyüme ve sağa yaslama</h2>
+<div class="row"><div>Bir</div><div class="grow">İki (büyür)</div><div class="right">Sağda</div></div>
+<h2>Ortalama</h2>
+<div class="center"><div class="pill">Ortada</div></div>
+<h2>space-between</h2>
+<div class="between"><span class="box">A</span><span class="box">B</span><span class="box">C</span></div>
+<h2>Sütun ve sarma</h2>
+<div style="display:flex; gap:20px">
+<div class="col"><div>Üst</div><div style="flex:1">Esner</div><div>Alt</div></div>
+<div class="wrap"><div>1</div><div>2</div><div>3</div><div>4</div><div>5</div></div>
+</div>
+<h2>Konumlandırma</h2>
+<div class="rel">Göreli kutu<div class="abs">sağ üst</div><div class="abs2">sol alt</div></div>
+<h2>Yüzenler</h2>
+<div class="box"><div class="fl"></div><div class="fr"></div>Metin yüzen kutuların çevresinden akar. Bu paragraf yeterince uzun olmalı ki satırlar yüzenlerin yanında kısalsın ve sonra altlarına geçsin. Sözcükler art arda dizilir, satır sonuna gelince bir alt satıra inilir.<div class="cl"></div></div>
+<h2>box-sizing</h2>
+<div class="bs">içerik kutusu: 200 + 28 + 8</div><br>
+<div class="bs bsb">kenarlık kutusu: 200 toplam</div>
+<h2>Satır içi arka plan ve SVG</h2>
+<p>Metin <span class="hl">vurgulu bir aralık</span> ve bir simge
+<svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="#d33"/><path d="M7 12l3 3 7-7" fill="none" stroke="#fff" stroke-width="2.4"/></svg>
+bir de <svg width="20" height="20" viewBox="0 0 20 20"><rect x="2" y="2" width="16" height="16" rx="4" fill="#36a"/></svg> kare.</p>
+</body></html>

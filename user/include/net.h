@@ -22,3 +22,10 @@ void fetch_free(struct fetch_result *r);
 
 /* Resolves a possibly relative reference against a base URL into out ("a/b.html", "/x", "//host/y", "#frag"). */
 void url_resolve(const char *base, const char *ref, char *out, size_t size);
+
+/* Cookies. One jar serves all requests of the process: net_fetch and net_post send what matches and
+ * keep what the servers set. Scripts use the same jar through these two calls (HttpOnly cookies stay
+ * hidden from them). */
+#include <stdbool.h>
+void net_cookie_set(const char *url, const char *set_cookie, bool from_script);
+size_t net_cookie_header(const char *url, bool for_script, char *out, size_t size);
