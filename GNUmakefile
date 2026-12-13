@@ -45,7 +45,7 @@ USER_CFLAGS := --target=x86_64-unknown-none-elf -std=gnu11 -ffreestanding \
     -Iuser/include -Ikernel/include -Iuser/third_party/bearssl/inc -MMD -MP
 USER_LDFLAGS := -m elf_x86_64 -static -nostdlib -z max-page-size=0x1000 --gc-sections -T user/user.ld
 GUI_PROGRAMS := desktop terminal files editor monitor settings
-USER_PROGRAMS := init sh ls cat echo ps mem uptime hello mkdir rm mv cp touch ping fetch netinfo utest fstest crash $(GUI_PROGRAMS)
+USER_PROGRAMS := init sh ls cat echo ps mem uptime hello mkdir rm mv cp touch ping fetch netinfo utest fstest nettest crash $(GUI_PROGRAMS)
 GUI_BINS := $(addprefix $(USER_BUILD)/bin/,$(GUI_PROGRAMS))
 USER_BINS := $(addprefix $(USER_BUILD)/bin/,$(USER_PROGRAMS))
 USER_LIBOBJ := $(addprefix $(USER_BUILD)/lib/,syscall.o malloc.o stdio.o string.o printf.o libc_extra.o net.o tls.o tls_anchors.o)
@@ -211,9 +211,12 @@ run-uefi: $(ISO) $(DISK)
 test: $(TESTISO)
 	@mkdir -p $(BUILD)
 	$(call make_disk,$(BUILD)/test-disk.img)
-	@timeout 60 $(QEMU) -M q35 -m 256M -no-reboot -display none -serial stdio \
-		-device isa-debug-exit,iobase=0xf4,iosize=0x04 $(call diskflags,$(BUILD)/test-disk.img) -cdrom $(TESTISO); \
-	code=$$?; if [ $$code -eq 33 ]; then echo "SELFTEST PASS"; else echo "SELFTEST FAIL (qemu exit $$code)"; exit 1; fi
+	@# nettest talks to this server through QEMU user networking (10.0.2.2:8781).
+	@python3 tools/nettest_server.py 8781 & server=$$!; \
+	timeout 90 $(QEMU) -M q35 -m 256M -no-reboot -display none -serial stdio \
+		-device isa-debug-exit,iobase=0xf4,iosize=0x04 $(call diskflags,$(BUILD)/test-disk.img) \
+		-netdev user,id=n0 -device virtio-net-pci,netdev=n0,disable-legacy=off -cdrom $(TESTISO); \
+	code=$$?; kill $$server 2>/dev/null; if [ $$code -eq 33 ]; then echo "SELFTEST PASS"; else echo "SELFTEST FAIL (qemu exit $$code)"; exit 1; fi
 	@# Independent check of what Prizma wrote: the host's FAT tools must accept the image and read the file back.
 	@fsck.fat -n $(BUILD)/test-disk.img >/dev/null || { echo "DISK CHECK FAIL: fsck.fat"; exit 1; }
 	@LC_ALL=C.UTF-8 mtype -i $(BUILD)/test-disk.img "::/$$(printf 'Kal\304\261c\304\261 dosya.txt')" | grep -q "yeniden" \

@@ -29,22 +29,24 @@ static bool cmdline_has(const char *word) {
     return false;
 }
 
+/* User-mode test programs run after the kernel tests; each exits 0 when all its checks pass. */
+static const struct { const char *program, *label; } user_tests[] = {
+    { "utest", "user mode tests" },
+    { "fstest", "file system tests" },
+    { "nettest", "network tests" },
+};
+
 static bool run_selftests(void) {
     bool ok = selftest_run();
-    if (vfs_lookup(PROGRAMS_DIR "/utest")) {
-        kprintf("Running utest in user mode\n");
-        const char *argv[] = { "utest", NULL };
-        int pid = process_spawn(PROGRAMS_DIR "/utest", argv, NULL);
+    for (size_t i = 0; i < ARRAY_SIZE(user_tests); i++) {
+        char path[96];
+        snprintf(path, sizeof(path), PROGRAMS_DIR "/%s", user_tests[i].program);
+        if (!vfs_lookup(path)) continue;
+        kprintf("Running %s in user mode\n", user_tests[i].program);
+        const char *argv[] = { user_tests[i].program, NULL };
+        int pid = process_spawn(path, argv, NULL);
         int code = pid < 0 ? pid : process_kernel_wait(pid);
-        kprintf("  [%s] user mode tests (exit %d)\n", code == 0 ? "PASS" : "FAIL", code);
-        ok = ok && code == 0;
-    }
-    if (vfs_lookup(PROGRAMS_DIR "/fstest")) {
-        kprintf("Running fstest in user mode\n");
-        const char *argv[] = { "fstest", NULL };
-        int pid = process_spawn(PROGRAMS_DIR "/fstest", argv, NULL);
-        int code = pid < 0 ? pid : process_kernel_wait(pid);
-        kprintf("  [%s] file system tests (exit %d)\n", code == 0 ? "PASS" : "FAIL", code);
+        kprintf("  [%s] %s (exit %d)\n", code == 0 ? "PASS" : "FAIL", user_tests[i].label, code);
         ok = ok && code == 0;
     }
     return ok;
