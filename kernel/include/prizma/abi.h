@@ -51,7 +51,15 @@
 #define SYS_POWER    33 /* power(int what) -> does not return; PRIZMA_POWER_OFF or PRIZMA_POWER_REBOOT */
 #define SYS_CHDIR    34 /* chdir(const char *path) -> 0; relative paths in every call start from here */
 #define SYS_GETCWD   35 /* getcwd(char *buf, uint64_t size) -> length; a child starts in its parent's directory */
-#define SYS_COUNT   36
+/* Networking (IPv4). A TCP socket is a file descriptor: read and write work on it once connected. */
+#define SYS_SOCKET   36 /* socket(int type) -> fd; type PRIZMA_SOCK_TCP */
+#define SYS_CONNECT  37 /* connect(int fd, uint32_t ipv4, uint16_t port, uint32_t timeout_ms) -> 0; ipv4 in host order */
+#define SYS_RESOLVE  38 /* resolve(const char *host, uint32_t *ipv4) -> 0 (DNS A record, or a dotted address) */
+#define SYS_NETINFO  39 /* netinfo(struct prizma_netinfo *out) -> 0 */
+#define SYS_PING     40 /* ping(uint32_t ipv4, uint32_t timeout_ms) -> round trip in ms */
+#define SYS_POLL     41 /* poll(struct prizma_pollfd *fds, uint32_t n, int64_t timeout_ms) -> number ready;
+                           fd PRIZMA_POLL_MAILBOX stands for "a message is waiting" */
+#define SYS_COUNT   42
 
 #define PRIZMA_O_READ   1
 #define PRIZMA_O_WRITE  2
@@ -212,3 +220,29 @@ struct prizma_time {
     uint16_t year;
     uint8_t month, day, hour, minute, second, weekday; /* weekday 0 = Sunday */
 };
+
+/* ---- networking ---- */
+
+#define PRIZMA_SOCK_TCP 1
+
+#define PRIZMA_POLL_IN  1   /* data to read, or the peer closed (read returns 0) */
+#define PRIZMA_POLL_OUT 2   /* room to write */
+#define PRIZMA_POLL_MAILBOX (-2)
+
+struct prizma_pollfd {
+    int32_t fd;
+    uint16_t events, revents;
+};
+
+struct prizma_netinfo {
+    uint32_t up;            /* 1 once DHCP gave us an address */
+    uint32_t ip, netmask, gateway, dns; /* host order */
+    uint8_t mac[6];
+    uint16_t reserved;
+    uint64_t rx_packets, tx_packets;
+};
+
+#define PRIZMA_ECONNREFUSED 111
+#define PRIZMA_EHOSTUNREACH 113
+#define PRIZMA_ENETDOWN 100
+#define PRIZMA_ECONNRESET 104
