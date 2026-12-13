@@ -8,6 +8,8 @@
 
 MAKEFLAGS += -rR
 .DEFAULT_GOAL := all
+# Older mtools reject images whose size is not a whole number of "tracks"; ours are plain files.
+export MTOOLS_SKIP_CHECK := 1
 .SUFFIXES:
 
 CC      := clang
@@ -70,10 +72,11 @@ QEMUFLAGS := -M q35,vmport=on -m 256M -no-reboot -serial stdio -rtc base=localti
 # $(1) = image path. Built under a temporary name so an interrupted build leaves no half image.
 define make_disk
 	@echo "  DISK $(1)"
-	@mkfs.fat -C -F 32 -s 1 -n PRIZMA $(1).new $$(($(DISK_MB) * 1024)) >/dev/null
-	@printf 'Prizma diskine ho\xc5\x9f geldin!\nBu klas\xc3\xb6rdeki dosyalar yeniden ba\xc5\x9flatt\xc4\xb1\xc4\x9f\xc4\xb1nda da kal\xc4\xb1r.\n' > $(BUILD)/welcome.txt
+	@rm -f $(1).new
+	@mkfs.fat -C -F 32 -s 1 -n PRIZMA $(1).new $$(($(DISK_MB) * 1024)) > $(BUILD)/mkfs.log || { cat $(BUILD)/mkfs.log; exit 1; }
+	@printf 'Prizma diskine ho\305\237 geldin!\nBu klas\303\266rdeki dosyalar yeniden ba\305\237latt\304\261\304\237\304\261nda da kal\304\261r.\n' > $(BUILD)/welcome.txt
 	@mmd -i $(1).new ::/Belgeler
-	@LC_ALL=C.UTF-8 mcopy -i $(1).new $(BUILD)/welcome.txt "::/$$(printf 'Ho\xc5\x9f geldin.txt')"
+	@LC_ALL=C.UTF-8 mcopy -i $(1).new $(BUILD)/welcome.txt "::/$$(printf 'Ho\305\237 geldin.txt')"
 	@mv -f $(1).new $(1)
 endef
 
@@ -197,7 +200,7 @@ test: $(TESTISO)
 	code=$$?; if [ $$code -eq 33 ]; then echo "SELFTEST PASS"; else echo "SELFTEST FAIL (qemu exit $$code)"; exit 1; fi
 	@# Independent check of what Prizma wrote: the host's FAT tools must accept the image and read the file back.
 	@fsck.fat -n $(BUILD)/test-disk.img >/dev/null || { echo "DISK CHECK FAIL: fsck.fat"; exit 1; }
-	@LC_ALL=C.UTF-8 mtype -i $(BUILD)/test-disk.img "::/$$(printf 'Kal\xc4\xb1c\xc4\xb1 dosya.txt')" | grep -q "yeniden" \
+	@LC_ALL=C.UTF-8 mtype -i $(BUILD)/test-disk.img "::/$$(printf 'Kal\304\261c\304\261 dosya.txt')" | grep -q "yeniden" \
 		&& echo "DISK CHECK PASS" || { echo "DISK CHECK FAIL: file not readable on the host"; exit 1; }
 
 clean:
