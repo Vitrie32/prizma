@@ -46,6 +46,8 @@ USER_CFLAGS := --target=x86_64-unknown-none-elf -std=gnu11 -ffreestanding \
 USER_LDFLAGS := -m elf_x86_64 -static -nostdlib -z max-page-size=0x1000 --gc-sections -T user/user.ld
 GUI_PROGRAMS := desktop terminal files editor monitor settings
 USER_PROGRAMS := init sh ls cat echo ps mem uptime hello mkdir rm mv cp touch ping fetch netinfo utest fstest nettest crash js jstest $(GUI_PROGRAMS)
+# wintest runs the Windows test programs, which exist only when MinGW-w64 is installed (see user/win/win.mk).
+USER_PROGRAMS += $(if $(shell command -v x86_64-w64-mingw32-gcc 2>/dev/null),wintest)
 GUI_BINS := $(addprefix $(USER_BUILD)/bin/,$(GUI_PROGRAMS))
 USER_BINS := $(addprefix $(USER_BUILD)/bin/,$(USER_PROGRAMS))
 QJS_DIR := user/third_party/quickjs
@@ -84,6 +86,8 @@ $(USER_BUILD)/bin/ufuk: $(UFUK_LIB) $(QJS_LIB) $(GUI_LIB) $(GFX_LIB)
 webfont:
 	python3 tools/mkfont.py --web user/root/fonts/web.pzf --noto "$(NOTO_DIR)" --mono "$(MONO_FONT)"
 -include $(UFUK_OBJ:.o=.d)
+
+include user/win/win.mk
 
 # The persistent disk lives next to the sources (not in build/) so `make clean` keeps your files.
 DISK      := disk.img
@@ -217,7 +221,7 @@ $(FONT_ATLAS): tools/mkfont.py $(wildcard $(FONT_INPUTS)) $(FONT_SNAPSHOT)
 		python3 $< $@ --noto "$(NOTO_DIR)" --mono "$(MONO_FONT)"; \
 	else cp $(FONT_SNAPSHOT) $@; fi
 
-$(INITRD): tools/mkinitrd.py $(FONT_ATLAS) $(FONT_LICENSES) $(USER_BINS) $(ROOT_INPUTS) GNUmakefile
+$(INITRD): tools/mkinitrd.py $(FONT_ATLAS) $(FONT_LICENSES) $(USER_BINS) $(WINEXE) $(WIN_TEST_EXES) $(ROOT_INPUTS) GNUmakefile
 	@echo "  TAR  $@"
 	@rm -rf $(BUILD)/initrd
 	@# The initrd becomes the Sistem: volume. Sources keep plain ASCII names; the
@@ -226,8 +230,9 @@ $(INITRD): tools/mkinitrd.py $(FONT_ATLAS) $(FONT_LICENSES) $(USER_BINS) $(ROOT_
 	@cp -R user/root/etc/. $(BUILD)/initrd/Ayarlar/
 	@cp -R user/root/fonts/. $(FONT_ATLAS) $(FONT_LICENSES) "$(BUILD)/initrd/$$(printf 'Yaz\304\261 Tipleri')/"
 	@cp user/root/README "$(BUILD)/initrd/Beni oku.txt"
-	@cp $(USER_BINS) $(BUILD)/initrd/Programlar/
+	@cp $(USER_BINS) $(WINEXE) $(BUILD)/initrd/Programlar/
 	@llvm-strip --strip-all $(BUILD)/initrd/Programlar/*  # debug info stays in build/user/bin
+	@if test -n "$(WIN_TEST_EXES)"; then mkdir -p $(BUILD)/initrd/Programlar/windows-test && cp $(WIN_TEST_EXES) $(BUILD)/initrd/Programlar/windows-test/; fi
 	@# Page-aligned USTAR: the kernel maps initrd pages into programs without copying them.
 	@python3 tools/mkinitrd.py $(BUILD)/initrd $@.tmp
 	@mv $@.tmp $@

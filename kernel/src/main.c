@@ -35,6 +35,7 @@ static const struct { const char *program, *label; } user_tests[] = {
     { "fstest", "file system tests" },
     { "nettest", "network tests" },
     { "jstest", "JavaScript tests" },
+    { "wintest", "Windows program tests" },
 };
 
 static bool run_selftests(void) {
