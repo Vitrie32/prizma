@@ -43,6 +43,7 @@ int resolve(const char *host, uint32_t *ip) { return syscall3(SYS_RESOLVE, (uint
 int netinfo(struct prizma_netinfo *out) { return syscall3(SYS_NETINFO, (uintptr_t)out, 0, 0); }
 int ping(uint32_t ip, uint32_t timeout_ms) { return syscall3(SYS_PING, ip, timeout_ms, 0); }
 int poll(struct prizma_pollfd *fds, uint32_t count, int64_t timeout_ms) { return syscall3(SYS_POLL, (uintptr_t)fds, count, (uintptr_t)timeout_ms); }
+intptr_t map_file(const char *path, uint64_t *size) { return syscall3(SYS_MAP_FILE, (uintptr_t)path, (uintptr_t)size, 0); }
 int chdir(const char *path) { return syscall3(SYS_CHDIR, (uintptr_t)path, 0, 0); }
 int64_t getcwd(char *buf, uint64_t size) { return syscall3(SYS_GETCWD, (uintptr_t)buf, size, 0); }
 

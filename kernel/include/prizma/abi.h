@@ -59,7 +59,10 @@
 #define SYS_PING     40 /* ping(uint32_t ipv4, uint32_t timeout_ms) -> round trip in ms */
 #define SYS_POLL     41 /* poll(struct prizma_pollfd *fds, uint32_t n, int64_t timeout_ms) -> number ready;
                            fd PRIZMA_POLL_MAILBOX stands for "a message is waiting" */
-#define SYS_COUNT   42
+#define SYS_MAP_FILE 42 /* map_file(const char *path, uint64_t *size) -> read-only address of the whole file.
+                           Pages are shared between every process that maps the same system file, so
+                           large read-only data (fonts, scripts) costs memory once. Sistem: files only. */
+#define SYS_COUNT   43
 
 #define PRIZMA_O_READ   1
 #define PRIZMA_O_WRITE  2
