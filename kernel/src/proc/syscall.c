@@ -60,12 +60,22 @@ static int64_t copy_path(char *dst, uint64_t user_path) {
 static int64_t sys_write(struct process *p, int64_t fd, uint64_t buf, uint64_t len) {
     struct file *f = get_file(p, fd);
     if (!f) return -PRIZMA_EBADF;
-    if (f->kind != FILE_CONSOLE && f->kind != FILE_PIPE_WRITE) return -PRIZMA_EBADF; /* read-only file system */
+    if (f->kind == FILE_PIPE_READ) return -PRIZMA_EBADF;
+    if (f->kind == FILE_VNODE && !(f->flags & (PRIZMA_O_WRITE | PRIZMA_O_APPEND))) return -PRIZMA_EBADF;
     if (!user_range_ok(buf, len, false)) return -PRIZMA_EFAULT;
     char chunk[256];
     for (uint64_t done = 0; done < len;) {
         uint64_t n = len - done < sizeof(chunk) ? len - done : sizeof(chunk);
         if (copy_from_user(chunk, (const void *)(buf + done), n)) return -PRIZMA_EFAULT;
+        if (f->kind == FILE_VNODE) {
+            if (f->flags & PRIZMA_O_APPEND) f->offset = f->node->size;
+            int64_t w = vfs_write(f->node, f->offset, chunk, n);
+            if (w < 0) return done ? (int64_t)done : w;
+            f->offset += (uint64_t)w;
+            done += (uint64_t)w;
+            if ((uint64_t)w < n) return (int64_t)done;
+            continue;
+        }
         if (f->kind == FILE_PIPE_WRITE) {
             int64_t w = pipe_write(f->pipe, chunk, n);
             if (w < 0) return done ? (int64_t)done : w;
@@ -90,7 +100,7 @@ static int64_t sys_read(struct process *p, int64_t fd, uint64_t buf, uint64_t le
     int64_t n;
     if (f->kind == FILE_CONSOLE) n = tty_read(chunk, len);
     else if (f->kind == FILE_PIPE_READ) n = pipe_read(f->pipe, chunk, len);
-    else if (f->kind == FILE_VNODE) n = vfs_read(f->node, f->offset, chunk, len);
+    else if (f->kind == FILE_VNODE && (f->flags & PRIZMA_O_READ)) n = vfs_read(f->node, f->offset, chunk, len);
     else return -PRIZMA_EBADF;
     if (n <= 0) return n;
     if (copy_to_user((void *)buf, chunk, n)) return -PRIZMA_EFAULT;
@@ -98,23 +108,53 @@ static int64_t sys_read(struct process *p, int64_t fd, uint64_t buf, uint64_t le
     return n;
 }
 
-static int64_t sys_open(struct process *p, uint64_t user_path) {
+static int64_t sys_open(struct process *p, uint64_t user_path, uint64_t flags) {
     char path[PRIZMA_PATH_MAX];
     int64_t err = copy_path(path, user_path);
     if (err < 0) return err;
-    struct vnode *node = vfs_lookup(path);
-    if (!node) return -PRIZMA_ENOENT;
-    if (node->type == PRIZMA_TYPE_DIR) return -PRIZMA_EISDIR;
-    for (int fd = 0; fd < MAX_FDS; fd++) {
-        if (p->fds[fd]) continue;
-        struct file *f = kzalloc(sizeof(*f));
-        if (!f) return -PRIZMA_ENOMEM;
-        f->kind = FILE_VNODE;
-        f->node = node;
-        p->fds[fd] = f;
-        return fd;
-    }
-    return -PRIZMA_EMFILE;
+    if (!flags) flags = PRIZMA_O_READ;
+    if (flags & ~(uint64_t)(PRIZMA_O_READ | PRIZMA_O_WRITE | PRIZMA_O_CREATE | PRIZMA_O_TRUNC | PRIZMA_O_APPEND))
+        return -PRIZMA_EINVAL;
+    int fd = 0;
+    while (fd < MAX_FDS && p->fds[fd]) fd++;
+    if (fd == MAX_FDS) return -PRIZMA_EMFILE;
+    struct file *f = kzalloc(sizeof(*f));
+    if (!f) return -PRIZMA_ENOMEM;
+    struct vnode *node;
+    int r = vfs_open(path, (uint32_t)flags, &node);
+    if (r) { kfree(f); return r; }
+    f->kind = FILE_VNODE;
+    f->refs = 1;
+    f->node = node;
+    f->flags = (uint32_t)flags;
+    p->fds[fd] = f;
+    return fd;
+}
+
+static int64_t sys_path_op(uint64_t user_path, int (*op)(const char *)) {
+    char path[PRIZMA_PATH_MAX];
+    int64_t err = copy_path(path, user_path);
+    if (err < 0) return err;
+    return op(path);
+}
+
+static int64_t sys_rename(uint64_t user_from, uint64_t user_to) {
+    char from[PRIZMA_PATH_MAX], to[PRIZMA_PATH_MAX];
+    int64_t err = copy_path(from, user_from);
+    if (err >= 0) err = copy_path(to, user_to);
+    if (err < 0) return err;
+    return vfs_rename(from, to);
+}
+
+static int64_t sys_seek(struct process *p, int64_t fd, int64_t offset, int64_t whence) {
+    struct file *f = get_file(p, fd);
+    if (!f) return -PRIZMA_EBADF;
+    if (f->kind != FILE_VNODE) return -PRIZMA_EINVAL;
+    int64_t base = whence == PRIZMA_SEEK_SET ? 0 : whence == PRIZMA_SEEK_CUR ? (int64_t)f->offset
+                 : whence == PRIZMA_SEEK_END ? (int64_t)f->node->size : -1;
+    if (base < 0 || base + offset < 0) return -PRIZMA_EINVAL;
+    f->offset = (uint64_t)(base + offset);
+    return (int64_t)f->offset;
 }
 
 static int64_t sys_close(struct process *p, int64_t fd) {
@@ -334,7 +374,12 @@ void syscall_dispatch(struct syscall_frame *f) {
     case SYS_EXIT:     process_exit((int)f->rdi);
     case SYS_WRITE:    r = sys_write(p, (int64_t)f->rdi, f->rsi, f->rdx); break;
     case SYS_READ:     r = sys_read(p, (int64_t)f->rdi, f->rsi, f->rdx); break;
-    case SYS_OPEN:     r = sys_open(p, f->rdi); break;
+    case SYS_OPEN:     r = sys_open(p, f->rdi, f->rsi); break;
+    case SYS_MKDIR:    r = sys_path_op(f->rdi, vfs_mkdir); break;
+    case SYS_UNLINK:   r = sys_path_op(f->rdi, vfs_unlink); break;
+    case SYS_RENAME:   r = sys_rename(f->rdi, f->rsi); break;
+    case SYS_SEEK:     r = sys_seek(p, (int64_t)f->rdi, (int64_t)f->rsi, (int64_t)f->rdx); break;
+    case SYS_POWER:    if (f->rdi == PRIZMA_POWER_REBOOT) power_reboot(); else if (f->rdi == PRIZMA_POWER_OFF) power_off(); r = -PRIZMA_EINVAL; break;
     case SYS_CLOSE:    r = sys_close(p, (int64_t)f->rdi); break;
     case SYS_GETPID:   r = p->pid; break;
     case SYS_SPAWN:    r = sys_spawn(p, f->rdi, f->rsi, 0); break;

@@ -46,6 +46,11 @@ void waitqueue_wake_all(struct waitqueue *wq);
 void thread_interrupt(struct thread *t);
 bool waitqueue_sleep_timeout(struct waitqueue *wq, uint64_t ms);
 
+/* Sleeping lock for long operations such as disk I/O. Not for interrupt handlers. */
+struct mutex { bool locked; struct thread *owner; struct waitqueue wait; };
+void mutex_lock(struct mutex *m);
+void mutex_unlock(struct mutex *m);
+
 /* fpu.c */
 void fpu_init(void);
 void fpu_init_state(uint8_t *area);

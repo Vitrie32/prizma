@@ -87,7 +87,18 @@ int process_spawn_fds(const char *path, const char *const *argv, struct process 
     for (const char *s = name; *s; s++) if (*s == '/') slash = s + 1;
     strncpy(p->name, slash, sizeof(p->name) - 1);
 
-    int err = elf_load(p, node->data, node->size);
+    /* Programs on the initrd are used in place; others are read into a temporary buffer. */
+    const uint8_t *image = node->data;
+    uint8_t *loaded = NULL;
+    int err = 0;
+    if (!image) {
+        loaded = kmalloc(node->size ? node->size : 1);
+        if (!loaded) err = -PRIZMA_ENOMEM;
+        else if (vfs_read(node, 0, loaded, node->size) != (int64_t)node->size) err = -PRIZMA_ENOEXEC;
+        image = loaded;
+    }
+    if (!err) err = elf_load(p, image, node->size);
+    kfree(loaded);
     if (!err) err = setup_stack(p, argv);
     if (!err) {
         p->thread = thread_create(p->name, user_thread_entry, p, p);

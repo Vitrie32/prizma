@@ -42,7 +42,7 @@ USER_CFLAGS := --target=x86_64-unknown-none-elf -std=gnu11 -ffreestanding \
     -Iuser/include -Ikernel/include -MMD -MP
 USER_LDFLAGS := -m elf_x86_64 -static -nostdlib -z max-page-size=0x1000 --gc-sections -T user/user.ld
 GUI_PROGRAMS := desktop terminal files viewer monitor settings
-USER_PROGRAMS := init sh ls cat echo ps mem uptime hello utest crash $(GUI_PROGRAMS)
+USER_PROGRAMS := init sh ls cat echo ps mem uptime hello utest fstest crash $(GUI_PROGRAMS)
 GUI_BINS := $(addprefix $(USER_BUILD)/bin/,$(GUI_PROGRAMS))
 USER_BINS := $(addprefix $(USER_BUILD)/bin/,$(USER_PROGRAMS))
 USER_LIBOBJ := $(addprefix $(USER_BUILD)/lib/,syscall.o malloc.o stdio.o string.o printf.o)
@@ -55,9 +55,30 @@ USER_CRT := $(USER_BUILD)/lib/crt0.o
 USER_LIB := $(USER_BUILD)/libc.a
 ROOT_INPUTS := $(shell find user/root)
 
-QEMUFLAGS := -M q35,vmport=on -m 256M -no-reboot -serial stdio -rtc base=localtime $(if $(wildcard /dev/kvm),-accel kvm -cpu host,)
+# The persistent disk lives next to the sources (not in build/) so `make clean` keeps your files.
+DISK      := disk.img
+DISK_MB   := 64
+diskflags = -boot d -drive file=$(1),if=none,id=d0,format=raw -device virtio-blk-pci,drive=d0,disable-legacy=off
+
+QEMUFLAGS := -M q35,vmport=on -m 256M -no-reboot -serial stdio -rtc base=localtime $(if $(wildcard /dev/kvm),-accel kvm -cpu host,) \
+	$(call diskflags,$(DISK))
 
 .PHONY: all kernel run run-uefi test clean distclean
+
+# A FAT32 image (mkfs.fat + mtools) that also opens on the host: mdir -i disk.img ::/
+# $(1) = image path. Built under a temporary name so an interrupted build leaves no half image.
+define make_disk
+	@echo "  DISK $(1)"
+	@mkfs.fat -C -F 32 -s 1 -n PRIZMA $(1).new $$(($(DISK_MB) * 1024)) >/dev/null
+	@printf 'Prizma diskine ho\xc5\x9f geldin!\nBu klas\xc3\xb6rdeki dosyalar yeniden ba\xc5\x9flatt\xc4\xb1\xc4\x9f\xc4\xb1nda da kal\xc4\xb1r.\n' > $(BUILD)/welcome.txt
+	@mmd -i $(1).new ::/Belgeler
+	@LC_ALL=C.UTF-8 mcopy -i $(1).new $(BUILD)/welcome.txt "::/$$(printf 'Ho\xc5\x9f geldin.txt')"
+	@mv -f $(1).new $(1)
+endef
+
+$(DISK):
+	@mkdir -p $(BUILD)
+	$(call make_disk,$@)
 all: $(ISO)
 kernel: $(KERNEL)
 
@@ -159,18 +180,24 @@ $(ISO): $(KERNEL) $(INITRD) limine/limine boot/limine.conf
 $(TESTISO): $(KERNEL) $(INITRD) limine/limine boot/limine-test.conf
 	$(call make_iso,$@,boot/limine-test.conf)
 
-run: $(ISO)
+run: $(ISO) $(DISK)
 	$(QEMU) $(QEMUFLAGS) -cdrom $(ISO)
 
-run-uefi: $(ISO)
+run-uefi: $(ISO) $(DISK)
 	$(QEMU) $(QEMUFLAGS) -bios $(OVMF) -cdrom $(ISO)
 
 # The kernel writes the result to the isa-debug-exit port: QEMU then exits with (code << 1) | 1.
 # Pass = 0x10 -> 33, fail = 0x11 -> 35.
 test: $(TESTISO)
+	@mkdir -p $(BUILD)
+	$(call make_disk,$(BUILD)/test-disk.img)
 	@timeout 60 $(QEMU) -M q35 -m 256M -no-reboot -display none -serial stdio \
-		-device isa-debug-exit,iobase=0xf4,iosize=0x04 -cdrom $(TESTISO); \
+		-device isa-debug-exit,iobase=0xf4,iosize=0x04 $(call diskflags,$(BUILD)/test-disk.img) -cdrom $(TESTISO); \
 	code=$$?; if [ $$code -eq 33 ]; then echo "SELFTEST PASS"; else echo "SELFTEST FAIL (qemu exit $$code)"; exit 1; fi
+	@# Independent check of what Prizma wrote: the host's FAT tools must accept the image and read the file back.
+	@fsck.fat -n $(BUILD)/test-disk.img >/dev/null || { echo "DISK CHECK FAIL: fsck.fat"; exit 1; }
+	@LC_ALL=C.UTF-8 mtype -i $(BUILD)/test-disk.img "::/$$(printf 'Kal\xc4\xb1c\xc4\xb1 dosya.txt')" | grep -q "yeniden" \
+		&& echo "DISK CHECK PASS" || { echo "DISK CHECK FAIL: file not readable on the host"; exit 1; }
 
 clean:
 	rm -rf $(BUILD)

@@ -203,3 +203,19 @@ void thread_interrupt(struct thread *t) {
     if (t->state == THREAD_BLOCKED || t->state == THREAD_SLEEPING) { t->state = THREAD_READY; need_resched = true; }
     irq_restore(f);
 }
+
+void mutex_lock(struct mutex *m) {
+    uint64_t f = irq_save();
+    while (m->locked) waitqueue_sleep(&m->wait);
+    m->locked = true;
+    m->owner = current;
+    irq_restore(f);
+}
+
+void mutex_unlock(struct mutex *m) {
+    uint64_t f = irq_save();
+    m->locked = false;
+    m->owner = NULL;
+    waitqueue_wake_all(&m->wait);
+    irq_restore(f);
+}

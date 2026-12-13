@@ -19,6 +19,7 @@ struct file {
     int refs;
     struct vnode *node;
     uint64_t offset;
+    uint32_t flags;             /* PRIZMA_O_* for vnode files */
     struct pipe *pipe;
 };
 

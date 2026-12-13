@@ -11,7 +11,7 @@
 #define SYS_EXIT     0  /* exit(int code)                                  noreturn */
 #define SYS_WRITE    1  /* write(int fd, const void *buf, uint64_t len) -> bytes written */
 #define SYS_READ     2  /* read(int fd, void *buf, uint64_t len) -> bytes read, 0 = EOF */
-#define SYS_OPEN     3  /* open(const char *path) -> fd (read-only file systems for now) */
+#define SYS_OPEN     3  /* open(const char *path, uint32_t flags) -> fd; flags PRIZMA_O_*, 0 = read only */
 #define SYS_CLOSE    4  /* close(int fd) -> 0 */
 #define SYS_GETPID   5  /* getpid() -> pid */
 #define SYS_SPAWN    6  /* spawn(const char *path, const char *const *argv) -> pid; argv is NULL-terminated */
@@ -43,7 +43,36 @@
 #define SYS_KILL     26 /* kill(int pid) -> 0; the process exits with status 137 */
 #define SYS_TIME     27 /* time(struct prizma_time *out) -> 0; local wall clock from the RTC */
 #define SYS_SET_LAYOUT 28 /* set_layout(const char *name) -> 0; "tr" or "us"; NULL name only reports */
-#define SYS_COUNT   29
+/* v0.4: writable file systems, power */
+#define SYS_MKDIR    29 /* mkdir(const char *path) -> 0 */
+#define SYS_UNLINK   30 /* unlink(const char *path) -> 0; files and empty directories */
+#define SYS_RENAME   31 /* rename(const char *from, const char *to) -> 0; within one file system, replaces no existing entry */
+#define SYS_SEEK     32 /* seek(int fd, int64_t offset, int whence) -> new offset; whence PRIZMA_SEEK_* */
+#define SYS_POWER    33 /* power(int what) -> does not return; PRIZMA_POWER_OFF or PRIZMA_POWER_REBOOT */
+#define SYS_COUNT   34
+
+#define PRIZMA_O_READ   1
+#define PRIZMA_O_WRITE  2
+#define PRIZMA_O_CREATE 4  /* create the file if it does not exist */
+#define PRIZMA_O_TRUNC  8  /* empty the file when opened for writing */
+#define PRIZMA_O_APPEND 16 /* every write goes to the end */
+
+#define PRIZMA_SEEK_SET 0
+#define PRIZMA_SEEK_CUR 1
+#define PRIZMA_SEEK_END 2
+
+#define PRIZMA_POWER_OFF    0
+#define PRIZMA_POWER_REBOOT 1
+
+/* File system layout: "/" is the read-only system image (initrd), "/home" is the persistent
+ * disk (FAT32, if a disk is attached), "/tmp" lives in memory. */
+
+#define PRIZMA_EIO      5
+#define PRIZMA_EEXIST  17
+#define PRIZMA_EXDEV   18
+#define PRIZMA_ENOSPC  28
+#define PRIZMA_EROFS   30
+#define PRIZMA_ENOTEMPTY 39
 
 /* Errors added in v0.3 */
 #define PRIZMA_EAGAIN  11

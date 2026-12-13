@@ -5,7 +5,8 @@
 _Noreturn void exit(int code);
 int64_t write(int fd, const void *buf, uint64_t len);
 int64_t read(int fd, void *buf, uint64_t len);
-int open(const char *path);
+int open(const char *path);                      /* read only */
+int open_flags(const char *path, uint32_t flags); /* PRIZMA_O_* */
 int close(int fd);
 int getpid(void);
 int spawn(const char *path, const char *const *argv);
@@ -33,3 +34,10 @@ int spawn_fds(const char *path, const char *const *argv, const int fds[3]);
 int kill(int pid);
 int wall_time(struct prizma_time *out);
 int set_layout(const char *name);
+int mkdir(const char *path);
+int unlink(const char *path);
+int rename(const char *from, const char *to);
+int64_t seek(int fd, int64_t offset, int whence);
+int power(int what);
+/* Short Turkish description of a negative error code, for messages to the user. */
+const char *strerror_tr(int64_t error);

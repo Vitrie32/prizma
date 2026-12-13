@@ -9,6 +9,8 @@
 #include <prizma/vfs.h>
 #include <prizma/proc.h>
 #include <prizma/sched.h>
+#include <prizma/block.h>
+void vfs_mount_all(void);
 
 void boot_check(void);
 void kmain(void);
@@ -36,6 +38,14 @@ static bool run_selftests(void) {
         kprintf("  [%s] user mode tests (exit %d)\n", code == 0 ? "PASS" : "FAIL", code);
         ok = ok && code == 0;
     }
+    if (vfs_lookup("/bin/fstest")) {
+        kprintf("Running /bin/fstest in user mode\n");
+        const char *argv[] = { "fstest", NULL };
+        int pid = process_spawn("/bin/fstest", argv, NULL);
+        int code = pid < 0 ? pid : process_kernel_wait(pid);
+        kprintf("  [%s] file system tests (exit %d)\n", code == 0 ? "PASS" : "FAIL", code);
+        ok = ok && code == 0;
+    }
     return ok;
 }
 
@@ -47,6 +57,7 @@ static void kernel_shell_thread(void *arg) {
 /* Everything after early boot runs in a normal thread so it can sleep and block. */
 static void kernel_main(void *arg) {
     UNUSED(arg);
+    vfs_mount_all();
     if (cmdline_has("selftest")) {
         bool ok = run_selftests();
         qemu_debug_exit(ok ? 0x10 : 0x11);
@@ -93,6 +104,7 @@ void kmain(void) {
     pit_init();
     keyboard_init();
     mouse_init();
+    virtio_blk_init();
     serial_enable_irq();
     LOG_OK("Scheduler, system calls, PIT %d Hz, PS/2 keyboard, %s mouse, serial input", TIMER_HZ,
            mouse_is_absolute() ? "absolute (vmmouse)" : "PS/2");

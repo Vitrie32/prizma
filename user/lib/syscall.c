@@ -24,7 +24,31 @@ int64_t read(int fd, void *buf, uint64_t len) {
     return syscall3(SYS_READ, fd, (uintptr_t)buf, len);
 }
 
-int open(const char *path) { return syscall3(SYS_OPEN, (uintptr_t)path, 0, 0); }
+int open(const char *path) { return syscall3(SYS_OPEN, (uintptr_t)path, PRIZMA_O_READ, 0); }
+int open_flags(const char *path, uint32_t flags) { return syscall3(SYS_OPEN, (uintptr_t)path, flags, 0); }
+int mkdir(const char *path) { return syscall3(SYS_MKDIR, (uintptr_t)path, 0, 0); }
+int unlink(const char *path) { return syscall3(SYS_UNLINK, (uintptr_t)path, 0, 0); }
+int rename(const char *from, const char *to) { return syscall3(SYS_RENAME, (uintptr_t)from, (uintptr_t)to, 0); }
+int64_t seek(int fd, int64_t offset, int whence) { return syscall3(SYS_SEEK, fd, (uintptr_t)offset, whence); }
+int power(int what) { return syscall3(SYS_POWER, what, 0, 0); }
+
+const char *strerror_tr(int64_t error) {
+    switch (-error) {
+    case PRIZMA_ENOENT: return "böyle bir dosya ya da klasör yok";
+    case PRIZMA_EEXIST: return "bu adla bir öğe zaten var";
+    case PRIZMA_EROFS: return "sistem dosyaları değiştirilemez";
+    case PRIZMA_ENOTEMPTY: return "klasör boş değil";
+    case PRIZMA_ENOSPC: return "diskte yer kalmadı";
+    case PRIZMA_EISDIR: return "bu bir klasör";
+    case PRIZMA_ENOTDIR: return "bu bir klasör değil";
+    case PRIZMA_EXDEV: return "başka bir diske taşınamaz";
+    case PRIZMA_EINVAL: return "geçersiz ad ya da işlem";
+    case PRIZMA_ENAMETOOLONG: return "ad çok uzun";
+    case PRIZMA_EIO: return "disk hatası";
+    case PRIZMA_ENOMEM: return "bellek yetmedi";
+    default: return "beklenmeyen hata";
+    }
+}
 int close(int fd) { return syscall3(SYS_CLOSE, fd, 0, 0); }
 int getpid(void) { return syscall3(SYS_GETPID, 0, 0, 0); }
 
