@@ -48,11 +48,60 @@ static struct file *get_file(struct process *p, int64_t fd) {
     return fd >= 0 && fd < MAX_FDS ? p->fds[fd] : NULL;
 }
 
+/* Turns path (absolute, or relative to cwd) into a normalized absolute path in out. */
+static int64_t normalize(const char *cwd, const char *path, char *out) {
+    char tmp[PRIZMA_PATH_MAX * 2];
+    int64_t n = path[0] == '/' ? snprintf(tmp, sizeof(tmp), "%s", path) : snprintf(tmp, sizeof(tmp), "%s/%s", cwd, path);
+    if (n < 0 || n >= (int64_t)sizeof(tmp)) return -PRIZMA_ENAMETOOLONG;
+    size_t len = 0;
+    out[0] = 0;
+    for (char *p = tmp; *p;) {
+        while (*p == '/') p++;
+        if (!*p) break;
+        char *start = p;
+        while (*p && *p != '/') p++;
+        size_t seg = (size_t)(p - start);
+        if (seg == 1 && start[0] == '.') continue;
+        if (seg == 2 && start[0] == '.' && start[1] == '.') {
+            while (len && out[len - 1] != '/') len--;
+            if (len) len--;
+            out[len] = 0;
+            continue;
+        }
+        if (len + 1 + seg >= PRIZMA_PATH_MAX) return -PRIZMA_ENAMETOOLONG;
+        out[len++] = '/';
+        memcpy(out + len, start, seg);
+        len += seg;
+        out[len] = 0;
+    }
+    if (!len) { out[0] = '/'; out[1] = 0; len = 1; }
+    return (int64_t)len;
+}
+
 static int64_t copy_path(char *dst, uint64_t user_path) {
-    int64_t n = strncpy_from_user(dst, (const char *)user_path, PRIZMA_PATH_MAX);
+    char raw[PRIZMA_PATH_MAX];
+    int64_t n = strncpy_from_user(raw, (const char *)user_path, PRIZMA_PATH_MAX);
     if (n < 0) return n;
-    if (dst[0] != '/') return -PRIZMA_ENOENT;
-    return n;
+    if (n == 0) return -PRIZMA_ENOENT;
+    return normalize(process_current()->cwd, raw, dst);
+}
+
+static int64_t sys_chdir(struct process *p, uint64_t user_path) {
+    char path[PRIZMA_PATH_MAX];
+    int64_t err = copy_path(path, user_path);
+    if (err < 0) return err;
+    struct vnode *n = vfs_lookup(path);
+    if (!n) return -PRIZMA_ENOENT;
+    if (n->type != PRIZMA_TYPE_DIR) return -PRIZMA_ENOTDIR;
+    memcpy(p->cwd, path, sizeof(p->cwd));
+    return 0;
+}
+
+static int64_t sys_getcwd(struct process *p, uint64_t user_buf, uint64_t size) {
+    uint64_t len = strlen(p->cwd);
+    if (size < len + 1) return -PRIZMA_ENAMETOOLONG;
+    int r = copy_to_user((void *)user_buf, p->cwd, len + 1);
+    return r ? r : (int64_t)len;
 }
 
 /* ---- system calls ---- */
@@ -375,6 +424,8 @@ void syscall_dispatch(struct syscall_frame *f) {
     case SYS_WRITE:    r = sys_write(p, (int64_t)f->rdi, f->rsi, f->rdx); break;
     case SYS_READ:     r = sys_read(p, (int64_t)f->rdi, f->rsi, f->rdx); break;
     case SYS_OPEN:     r = sys_open(p, f->rdi, f->rsi); break;
+    case SYS_CHDIR:    r = sys_chdir(p, f->rdi); break;
+    case SYS_GETCWD:   r = sys_getcwd(p, f->rdi, f->rsi); break;
     case SYS_MKDIR:    r = sys_path_op(f->rdi, vfs_mkdir); break;
     case SYS_UNLINK:   r = sys_path_op(f->rdi, vfs_unlink); break;
     case SYS_RENAME:   r = sys_rename(f->rdi, f->rsi); break;

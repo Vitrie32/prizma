@@ -28,6 +28,8 @@ extern Desktop desk;
 extern const char *const app_titles[ICON_COUNT], *const app_paths[ICON_COUNT];
 Rect bar_box(void);
 Rect menu_box(void);
+Rect cursor_box(int x, int y);
+Rect power_box(int i);
 Rect task_box(int slot);
 Rect control_box(Rect frame, int index);
 int menu_apps(int ids[ICON_COUNT]);

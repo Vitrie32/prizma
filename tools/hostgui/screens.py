@@ -149,7 +149,7 @@ def main():
         s.settle()
 
         s.launch("metin")
-        s.save("viewer")
+        s.save("editor")
         s.key(0x3e, mod=4)
         s.settle()
         s.launch("sistem")

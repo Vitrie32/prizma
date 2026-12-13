@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="288" viewBox="0 0 60 72">
+  <path fill-rule="evenodd" fill="#0f6cbd" d="M8,4 34,4 52,18 52,30 34,44 22,44 22,68 8,68Z M22,18 34,18 40,24 34,30 22,30Z"/>
+  <polygon fill="#479ef5" points="8,4 34,4 22,18 8,18"/>
+  <polygon fill="#0a4a82" points="34,4 52,18 52,30 34,44 34,30 40,24 34,18"/>
+</svg>

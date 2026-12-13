@@ -28,6 +28,8 @@ void rounded(Canvas c, Rect r, int radius, Color inside, Color stroke);
 void line(Canvas c, int x, int y, int end_x, int end_y, Color color);
 void blit(Canvas c, int x, int y, Canvas src, Rect region);
 void alpha_mask(Canvas c, Rect r, const uint8_t *alpha, int stride, Color color);
+/* Draws a w x h image of 0xAARRGGBB pixels (straight alpha) at x, y. */
+void blit_argb(Canvas c, int x, int y, int w, int h, const uint32_t *pixels);
 bool fonts_load(void);
 int glyph(Canvas c, int x, int baseline, Font font, Color color, uint32_t cp);
 void text(Canvas c, int x, int baseline, Font font, Color color, const char *s);

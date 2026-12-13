@@ -1,10 +1,16 @@
+#include <brand.h>
 #include "desktop.h"
 #include <string.h>
 
-const char *const app_titles[]={"Terminal","Dosyalar","Metin görüntüleyici","Sistem izleyici","Ayarlar"};
-const char *const app_paths[]={"/bin/terminal","/bin/files","/bin/viewer","/bin/monitor","/bin/settings"};
+const char *const app_titles[]={"Terminal","Dosyalar","Metin düzenleyici","Sistem izleyici","Ayarlar"};
+const char *const app_paths[]={"/bin/terminal","/bin/files","/bin/editor","/bin/monitor","/bin/settings"};
 Rect bar_box(void) { return BOX(0,desk.back.h-BAR,desk.back.w,BAR); }
-Rect menu_box(void) { return BOX(10,bar_box().y-296,min_i(380,desk.back.w-20),288); }
+Rect menu_box(void) { return BOX(10,bar_box().y-346,min_i(380,desk.back.w-20),338); }
+/* 0 = restart, 1 = power off, in the menu's bottom row */
+Rect power_box(int i) {
+    Rect m=menu_box();
+    return i ? BOX(m.x+m.w-14-96,m.y+m.h-48,96,36) : BOX(m.x+m.w-14-96-8-140,m.y+m.h-48,140,36);
+}
 
 Rect task_box(int slot) {
     int x=120, space=desk.back.w-280;
@@ -92,10 +98,7 @@ static void taskbar(Canvas c) {
     fill(c,b,0xf0f0f0);
     fill(c,BOX(0,b.y,b.w,1),STROKE);
     rounded(c,BOX(10,b.y+6,105,40),6,ACCENT,ACCENT);
-    for (int i=-7;i<=7;i++) {
-        int half=7-(i<0?-i:i);
-        fill(c,BOX(30-half,b.y+26+i,2*half+1,1),WHITE);
-    }
+    blit_argb(c,23,b.y+17,BRAND_LOGO_SMALL_W,BRAND_LOGO_SMALL_H,brand_logo_small);
     text(c,47,b.y+31,BOLD,WHITE,"Prizma");
     for (int i=0;i<WINDOW_LIMIT;i++) if (desk.clients[i].pid) {
         Rect t=task_box(i);
@@ -129,16 +132,17 @@ static void start_menu(Canvas c) {
         label(c,BOX(r.x+44,r.y,r.w-52,r.h),BODY,INK,app_titles[ids[j]]);
     }
     if (!n) text(c,m.x+20,m.y+121,BODY,MUTED,"Eşleşen uygulama yok");
+    fill(c,BOX(m.x,m.y+m.h-60,m.w,1),STROKE);
+    button(c,power_box(0),"Yeniden başlat",false);
+    button(c,power_box(1),"Kapat",false);
 }
 
+Rect cursor_box(int x,int y) {
+    return BOX(x-BRAND_CURSOR_HOT_X,y-BRAND_CURSOR_HOT_Y,BRAND_CURSOR_W,BRAND_CURSOR_H);
+}
 static void cursor(Canvas c) {
-    static const char *const shape[]={
-        "X","XX","X.X","X..X","X...X","X....X","X.....X","X......X","X.......X",
-        "X........X","X.........X","X..........X","X......XXXXX","X...X..X",
-        "X..XX..X","X.X  X..X","XX   X..X","      XX"};
-    for (int y=0;y<18;y++)
-        for (int x=0;shape[y][x];x++)
-            if (shape[y][x]!=' ') fill(c,BOX(desk.mx+x,desk.my+y,1,1),shape[y][x]=='X'?INK:WHITE);
+    Rect r=cursor_box(desk.mx,desk.my);
+    blit_argb(c,r.x,r.y,r.w,r.h,brand_cursor);
 }
 
 void paint(Rect damage) {
@@ -151,6 +155,6 @@ void paint(Rect damage) {
     }
     taskbar(c);
     if (desk.menu) start_menu(c);
-    if (intersection(c.clip,BOX(desk.mx,desk.my,13,19)).w) cursor(c);
+    if (intersection(c.clip,cursor_box(desk.mx,desk.my)).w) cursor(c);
     blit(desk.screen,c.clip.x,c.clip.y,c,c.clip);
 }

@@ -93,7 +93,7 @@ static void draw(void) {
 }
 int main(int argc,char **argv) {
     filename=argc>1?argv[1]:"/README";
-    if (!window_create(&win,"Metin görüntüleyici",650,360,ICON_VIEWER)) return 1;
+    if (!window_create(&win,"Metin görüntüleyici",650,360,ICON_EDITOR)) return 1;
     window_action(&win,"top","Başa git");
     DisplayPacket title={.type=D_TITLE};
     const char *base=filename;

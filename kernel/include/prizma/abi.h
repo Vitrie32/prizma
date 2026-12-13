@@ -49,7 +49,9 @@
 #define SYS_RENAME   31 /* rename(const char *from, const char *to) -> 0; within one file system, replaces no existing entry */
 #define SYS_SEEK     32 /* seek(int fd, int64_t offset, int whence) -> new offset; whence PRIZMA_SEEK_* */
 #define SYS_POWER    33 /* power(int what) -> does not return; PRIZMA_POWER_OFF or PRIZMA_POWER_REBOOT */
-#define SYS_COUNT   34
+#define SYS_CHDIR    34 /* chdir(const char *path) -> 0; relative paths in every call start from here */
+#define SYS_GETCWD   35 /* getcwd(char *buf, uint64_t size) -> length; a child starts in its parent's directory */
+#define SYS_COUNT   36
 
 #define PRIZMA_O_READ   1
 #define PRIZMA_O_WRITE  2

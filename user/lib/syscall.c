@@ -31,6 +31,8 @@ int unlink(const char *path) { return syscall3(SYS_UNLINK, (uintptr_t)path, 0, 0
 int rename(const char *from, const char *to) { return syscall3(SYS_RENAME, (uintptr_t)from, (uintptr_t)to, 0); }
 int64_t seek(int fd, int64_t offset, int whence) { return syscall3(SYS_SEEK, fd, (uintptr_t)offset, whence); }
 int power(int what) { return syscall3(SYS_POWER, what, 0, 0); }
+int chdir(const char *path) { return syscall3(SYS_CHDIR, (uintptr_t)path, 0, 0); }
+int64_t getcwd(char *buf, uint64_t size) { return syscall3(SYS_GETCWD, (uintptr_t)buf, size, 0); }
 
 const char *strerror_tr(int64_t error) {
     switch (-error) {

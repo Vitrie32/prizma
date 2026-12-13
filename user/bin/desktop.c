@@ -154,9 +154,29 @@ static void launch(int icon,const char *path) {
     int pid=spawn(args[0],args);
     if (pid<0) printf("%s başlatılamadı (%d)\n",app_titles[icon],pid);
 }
+/* Settings that survive a reboot live in one small file on the disk. */
+#define SETTINGS_PATH "/home/.ayarlar"
+static void save_settings(void) {
+    int fd=open_flags(SETTINGS_PATH,PRIZMA_O_WRITE|PRIZMA_O_CREATE|PRIZMA_O_TRUNC);
+    if (fd<0) return;
+    const char *line=desk.us?"klavye=us\n":"klavye=tr\n";
+    write(fd,line,strlen(line));
+    close(fd);
+}
+static bool saved_layout_us(void) {
+    char buf[64]={0};
+    int fd=open(SETTINGS_PATH);
+    if (fd<0) return false;
+    read(fd,buf,sizeof(buf)-1);
+    close(fd);
+    for (const char *p=buf;*p;p++) if (!strncmp(p,"klavye=us",9)) return true;
+    return false;
+}
 static void layout(bool us) {
     if (set_layout(us?"us":"tr")<0) return;
+    bool changed=desk.us!=us;
     desk.us=us;
+    if (changed) save_settings();
     for (int i=0;i<WINDOW_LIMIT;i++) if (desk.clients[i].pid)
         notify(i,(DisplayPacket){.type=D_LAYOUT,.value=us});
     paint(bar_box());
@@ -203,7 +223,7 @@ static void message(int pid,const DisplayPacket *p) {
         break;
     }
     case D_LAYOUT_SET: layout(p->value); break;
-    case D_OPEN_FILE: launch(ICON_VIEWER,p->path); break;
+    case D_OPEN_FILE: launch(ICON_EDITOR,p->path); break;
     default: break;
     }
 }
@@ -281,7 +301,7 @@ static void mouse(const struct prizma_input_event *e) {
         if (old_ctl>=0) paint(control_box(desk.clients[old_ctl/3].frame,old_ctl%3));
         if (ctl>=0) paint(control_box(desk.clients[ctl/3].frame,ctl%3));
     }
-    if (x!=ox || y!=oy) { paint(BOX(ox,oy,13,19)); paint(BOX(x,y,13,19)); }
+    if (x!=ox || y!=oy) { paint(cursor_box(ox,oy)); paint(cursor_box(x,y)); }
     if (desk.drag>=0) {
         Client *w=&desk.clients[desk.drag];
         Rect old=w->frame;
@@ -312,6 +332,9 @@ static void mouse(const struct prizma_input_event *e) {
                 else if (desk.choice!=j) { desk.choice=j; paint(m); }
                 break;
             }
+            /* Files are written straight to the disk, so nothing is lost by powering off here. */
+            if (down && contains(power_box(0),x,y)) power(PRIZMA_POWER_REBOOT);
+            if (down && contains(power_box(1),x,y)) power(PRIZMA_POWER_OFF);
             return;
         }
         if (!down) return;
@@ -416,6 +439,7 @@ int main(void) {
     desk.screen=canvas((Color *)fb.address,fb.width,fb.height,fb.pitch/4);
     desk.back=canvas(malloc((size_t)fb.width*fb.height*4),fb.width,fb.height,fb.width);
     if (!desk.back.pixels || service_register("display")<0 || set_layout("tr")<0) return 1;
+    if (saved_layout_us() && !set_layout("us")) desk.us=true;
     desk.active=desk.drag=desk.capture=-1;
     desk.mx=fb.width/2; desk.my=fb.height/2;
     paint(desk.back.clip);

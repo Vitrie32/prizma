@@ -5,6 +5,7 @@ int main(void) {
     const char *args[] = { "/bin/sh", NULL };
     const char *desktop[] = { "/bin/desktop", NULL };
     int64_t start = uptime();
+    chdir("/home"); /* everything started from here begins in the user's own folder */
     int desktop_pid = spawn(desktop[0], desktop);
     if (desktop_pid < 0) printf("init: masaüstü başlatılamadı (%d)\n",desktop_pid);
     else {

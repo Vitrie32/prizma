@@ -40,7 +40,7 @@ void app_icon(Canvas c, int x, int y, enum AppIcon icon) {
     case ICON_MONITOR:
         for (int i=0;i<3;i++) fill(c,BOX(x+5+i*5,y+12-i*3,3,5+i*3),WHITE);
         break;
-    case ICON_VIEWER:
+    case ICON_EDITOR:
         fill(c,BOX(x+6,y+4,10,14),WHITE);
         for (int i=0;i<3;i++) fill(c,BOX(x+8,y+7+i*3,6,1),bg);
         break;

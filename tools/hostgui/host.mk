@@ -2,9 +2,9 @@ HOST_CC ?= cc
 HOST_BUILD := $(BUILD)/hostgui
 HOST_FLAGS := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-builtin \
     -Iuser/include -Ikernel/include -include tools/hostgui/names.h -DPRIZMA_HOST -MMD -MP
-HOST_APPS := desktop files terminal viewer monitor settings sh ps cat echo ls mem uptime
+HOST_APPS := desktop files terminal editor monitor settings sh ps cat echo ls mem uptime
 HOST_BINS := $(addprefix $(HOST_BUILD)/bin/,$(HOST_APPS))
-HOST_LIB := $(addprefix $(HOST_BUILD)/lib/,syscall.o stdio.o display_proto.o gfx.o font.o gui.o widgets.o string.o) $(HOST_BUILD)/desktop/render.o
+HOST_LIB := $(addprefix $(HOST_BUILD)/lib/,syscall.o stdio.o display_proto.o gfx.o font.o brand.o gui.o widgets.o string.o) $(HOST_BUILD)/desktop/render.o
 
 $(HOST_BUILD)/%.o: user/%.c tools/hostgui/host.mk
 	@mkdir -p $(dir $@)

@@ -7,6 +7,7 @@
 #   make distclean  also remove the fetched Limine
 
 MAKEFLAGS += -rR
+.DEFAULT_GOAL := all
 .SUFFIXES:
 
 CC      := clang
@@ -41,12 +42,12 @@ USER_CFLAGS := --target=x86_64-unknown-none-elf -std=gnu11 -ffreestanding \
     -O2 -g -Wall -Wextra -Werror=implicit-function-declaration -ffunction-sections -fdata-sections \
     -Iuser/include -Ikernel/include -MMD -MP
 USER_LDFLAGS := -m elf_x86_64 -static -nostdlib -z max-page-size=0x1000 --gc-sections -T user/user.ld
-GUI_PROGRAMS := desktop terminal files viewer monitor settings
-USER_PROGRAMS := init sh ls cat echo ps mem uptime hello utest fstest crash $(GUI_PROGRAMS)
+GUI_PROGRAMS := desktop terminal files editor monitor settings
+USER_PROGRAMS := init sh ls cat echo ps mem uptime hello mkdir rm mv cp touch utest fstest crash $(GUI_PROGRAMS)
 GUI_BINS := $(addprefix $(USER_BUILD)/bin/,$(GUI_PROGRAMS))
 USER_BINS := $(addprefix $(USER_BUILD)/bin/,$(USER_PROGRAMS))
 USER_LIBOBJ := $(addprefix $(USER_BUILD)/lib/,syscall.o malloc.o stdio.o string.o printf.o)
-GFX_OBJ := $(addprefix $(USER_BUILD)/lib/,gfx.o font.o)
+GFX_OBJ := $(addprefix $(USER_BUILD)/lib/,gfx.o font.o brand.o)
 GUI_OBJ := $(addprefix $(USER_BUILD)/lib/,display_proto.o gui.o widgets.o)
 GFX_LIB := $(USER_BUILD)/libgfx.a
 GUI_LIB := $(USER_BUILD)/libgui.a

@@ -3,7 +3,7 @@
 
 int main(int argc, char **argv) {
     if (argc > 2) { puts("Kullanım: ls [yol]"); return 1; }
-    const char *path = argc == 2 ? argv[1] : "/";
+    const char *path = argc == 2 ? argv[1] : ".";
     struct prizma_stat info;
     int err = stat(path, &info);
     if (!err && info.type != PRIZMA_TYPE_DIR) {

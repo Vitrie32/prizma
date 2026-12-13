@@ -43,6 +43,7 @@ struct process {
     struct shm_ref shm[MAX_SHM];
     uint64_t shm_next;
     bool fb_mapped;
+    char cwd[PRIZMA_PATH_MAX];   /* absolute, normalized */
     struct process *next;        /* global process list */
 };
 

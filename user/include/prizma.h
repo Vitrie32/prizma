@@ -39,5 +39,7 @@ int unlink(const char *path);
 int rename(const char *from, const char *to);
 int64_t seek(int fd, int64_t offset, int whence);
 int power(int what);
+int chdir(const char *path);
+int64_t getcwd(char *buf, uint64_t size);
 /* Short Turkish description of a negative error code, for messages to the user. */
 const char *strerror_tr(int64_t error);

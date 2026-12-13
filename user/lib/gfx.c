@@ -95,3 +95,15 @@ void alpha_mask(Canvas c, Rect r, const uint8_t *alpha, int stride, Color color)
             *p = blend(*p,color,alpha[(y-r.y)*stride+x-r.x]);
         }
 }
+
+void blit_argb(Canvas c, int x, int y, int w, int h, const uint32_t *pixels) {
+    Rect area = intersection(c.clip,BOX(x,y,w,h));
+    for (int py = area.y; py < area.y+area.h; py++)
+        for (int px = area.x; px < area.x+area.w; px++) {
+            uint32_t s = pixels[(py-y)*w+px-x];
+            if (s >> 24) {
+                Color *d = c.pixels+py*c.stride+px;
+                *d = blend(*d,s & 0xffffff,s >> 24);
+            }
+        }
+}
