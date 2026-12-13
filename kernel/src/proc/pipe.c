@@ -22,6 +22,7 @@ void file_close(struct file *f) {
         struct pipe *p = f->pipe;
         if (f->kind == FILE_PIPE_READ) p->readers--; else p->writers--;
         waitqueue_wake_all(&p->wait);
+    waitqueue_wake_all(&poll_waiters);
         if (p->readers == 0 && p->writers == 0) kfree(p);
     }
     irq_restore(fl);
@@ -59,6 +60,7 @@ int64_t pipe_read(struct pipe *p, char *buf, uint64_t len) {
     uint64_t n = 0;
     while (n < len && p->tail != p->head) buf[n++] = p->buf[p->tail++ % PIPE_SIZE];
     waitqueue_wake_all(&p->wait);
+    waitqueue_wake_all(&poll_waiters);
     irq_restore(f);
     return (int64_t)n;
 }
@@ -72,6 +74,7 @@ int64_t pipe_write(struct pipe *p, const char *buf, uint64_t len) {
         if (p->head - p->tail == PIPE_SIZE) { waitqueue_sleep(&p->wait); continue; }
         while (done < len && p->head - p->tail < PIPE_SIZE) p->buf[p->head++ % PIPE_SIZE] = buf[done++];
         waitqueue_wake_all(&p->wait);
+    waitqueue_wake_all(&poll_waiters);
     }
     irq_restore(f);
     return (int64_t)done;

@@ -131,6 +131,34 @@ static int shared_unmap(int id) {
     return -EINVAL;
 }
 
+/* Like the kernel: the whole file read-only, backed by the page cache so processes share it. */
+static intptr_t map_file(const char *vfs,uint64_t *size) {
+    char path[PATH_MAX];
+    int rc=file_path(vfs,path);
+    if (rc) return rc;
+    int fd=open(path,O_RDONLY|O_CLOEXEC);
+    struct stat st;
+    if (fd<0 || fstat(fd,&st) || !S_ISREG(st.st_mode) || !st.st_size) { rc=-errno; close(fd); return rc?rc:-EINVAL; }
+    void *p=mmap(NULL,st.st_size,PROT_READ,MAP_SHARED,fd,0);
+    close(fd);
+    if (p==MAP_FAILED) return -ENOMEM;
+    if (size) *size=st.st_size;
+    return (intptr_t)p;
+}
+static int poll_fds(struct prizma_pollfd *fds,uint32_t n,int64_t ms) {
+    struct pollfd host[64];
+    if (n>64) return -EINVAL;
+    for (uint32_t i=0;i<n;i++)
+        host[i]=(struct pollfd){fds[i].fd==PRIZMA_POLL_MAILBOX?mailbox:fds[i].fd,
+            (fds[i].events&PRIZMA_POLL_IN?POLLIN:0)|(fds[i].events&PRIZMA_POLL_OUT?POLLOUT:0),0};
+    int ready=poll(host,n,ms<0?-1:ms>INT_MAX?INT_MAX:(int)ms);
+    if (ready<0) return -errno;
+    for (uint32_t i=0;i<n;i++)
+        fds[i].revents=(host[i].revents&(POLLIN|POLLHUP|POLLERR|POLLNVAL)?PRIZMA_POLL_IN:0)|
+            (host[i].revents&POLLOUT?PRIZMA_POLL_OUT:0);
+    return ready;
+}
+
 static int processes(struct prizma_procinfo *out,size_t cap) {
     DIR *dir=opendir(".");
     if (!dir) return -errno;
@@ -267,6 +295,8 @@ int64_t host_syscall(int64_t number,uintptr_t a,uintptr_t b,uintptr_t c) {
     }
     case SYS_SEND: return send_msg(a,(const void *)b,c);
     case SYS_RECV: return recv_msg((void *)a,(int64_t)b);
+    case SYS_MAP_FILE: return map_file((const char *)a,(uint64_t *)b);
+    case SYS_POLL: return poll_fds((struct prizma_pollfd *)a,b,(int64_t)c);
     case SYS_PIPE: return pipe2((int *)a,O_CLOEXEC)?-errno:0;
     case SYS_KILL: {
         /* Restrict this simulated syscall to members of the current harness session. */

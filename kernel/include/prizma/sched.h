@@ -51,6 +51,9 @@ struct mutex { bool locked; struct thread *owner; struct waitqueue wait; };
 void mutex_lock(struct mutex *m);
 void mutex_unlock(struct mutex *m);
 
+/* Woken whenever a pipe, mailbox or socket changes state, so poll() can sleep instead of spin. */
+extern struct waitqueue poll_waiters;
+
 /* fpu.c */
 void fpu_init(void);
 void fpu_init_state(uint8_t *area);

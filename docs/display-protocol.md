@@ -1,4 +1,4 @@
-# Prizma display protocol v0.3
+# Prizma display protocol v0.6
 
 The desktop owns the framebuffer and registers the service `display`. Each client
 looks up that name and creates one top-level window. The kernel supplies the
@@ -17,11 +17,11 @@ accepts display events only from the service PID it originally contacted.
 
 | Direction | Type | Payload and effect |
 | --- | --- | --- |
-| Client → desktop | `D_CREATE` | Positive SHM ID, desired client width and height, app icon, title. |
-| Desktop → client | `D_READY`, `D_RESIZE` | Geometry epoch, actual client width and height, maximized flag, US-layout flag. Repaint at the supplied size. |
+| Client → desktop | `D_CREATE` | Desired client width and height, app icon, title. |
+| Desktop → client | `D_READY`, `D_RESIZE` | Geometry epoch, actual client width and height, maximized flag, US-layout flag and the ID of the shared pixel buffer for this epoch. Map it, repaint at the supplied size. |
 | Desktop → client | `D_REJECT` | Creation failed. The client may exit or try again with a new request. |
-| Client → desktop | `D_DAMAGE` | Epoch, ticket, SHM ID and a client-relative rectangle. The tile is ready in the transfer page. |
-| Desktop → client | `D_ACK` | Ticket of a consumed or discarded tile. Its transfer page can be reused. |
+| Client → desktop | `D_DAMAGE` | Epoch, ticket and one client-relative rectangle that changed in the buffer of that epoch. |
+| Desktop → client | `D_ACK` | Ticket of a consumed or discarded damage packet. The client may send the next one. |
 | Client → desktop | `D_TITLE` | Replacement title, up to 95 bytes plus NUL. |
 | Desktop → client | `D_FOCUS`, `D_BLUR` | Keyboard focus entered or left the window. |
 | Desktop → client | `D_KEY` | ABI key event including make code, press/release, modifiers and UTF-8 text. |
@@ -36,35 +36,40 @@ accepts display events only from the service PID it originally contacted.
 
 ## Surfaces and damage
 
-A libgui client allocates a shared object containing a 4,096-byte transfer page
-followed by its draw buffer. Pixels are 32-bit `0x00RRGGBB` values. The client
-draw buffer has a stride of one client width. Framebuffer pitch is independent.
+Each window's pixels exist once, in a shared memory object that the desktop creates and the
+client maps. Pixels are 32-bit `0x00RRGGBB` values and the buffer is exactly the client width
+times the client height, with a stride of one client width. Framebuffer pitch is independent.
+The desktop makes the object, rather than trusting a size announced by the client, because the
+ABI exposes a page-aligned SHM mapping without its length: only the creator knows how far a
+read may go.
 
-1. The client maps the object and sends its ID in `D_CREATE`. The desktop checks
-   the icon, title, dimensions, window limit and mapping result. It allocates a
-   retained image and returns the actual dimensions and first epoch in `D_READY`.
-2. `window_present` clips the requested damage to the canvas and marks intersecting
-   32 × 32 tiles. It compares marked tiles with the previously submitted pixels.
-   It packs a changed tile tightly at byte zero of the object and sends `D_DAMAGE`.
-   Rectangles use an inclusive origin and an exclusive right and bottom edge.
-3. The desktop checks the epoch and all four rectangle fields before doing address
-   arithmetic. Each dimension must be in 1–32 and the whole rectangle must fit.
-   It copies the tile to its retained image, composites the affected screen region
-   if visible, and acknowledges the ticket. A late tile from an old epoch also
-   gets an acknowledgement. The client keeps at most one tile in flight. It can
-   continue drawing and receiving input while waiting.
-4. On resize the client can reuse its allocation or create a larger one. The SHM ID
-   in each damage packet identifies the source. The desktop maps a replacement
-   before releasing the previous mapping. It rejects duplicate attachments across
-   live windows and invalid IDs. The client redraws the new epoch in full.
+1. The client sends `D_CREATE`. The desktop checks the icon, title, dimensions and window limit,
+   makes a buffer for the first frame and returns its ID, the actual dimensions and the first
+   epoch in `D_READY`. The client maps the object, fills it white and draws.
+2. `window_present` clips the requested damage to the canvas and unions it into one pending
+   rectangle. When nothing is in flight the client sends it as `D_DAMAGE` (rectangles use an
+   inclusive origin and an exclusive right and bottom edge). While a packet is unacknowledged
+   the client keeps drawing and accumulating; the union goes out as one packet after the
+   `D_ACK`. There is no per-tile comparison and no second copy of the pixels in the client.
+3. The desktop checks the epoch and the rectangle against the dimensions of the buffer it
+   created, composites the affected screen region straight from the shared memory if visible,
+   and acknowledges the ticket. A packet with an old epoch or an invalid rectangle is
+   ignored and still acknowledged, so a client cannot make the desktop read outside the
+   object. The client may be drawing while the desktop reads; a torn frame is possible, a
+   crash is not.
+4. A resize (edge drag, maximize, snap) gives the window a new epoch and a new buffer, announced
+   by `D_RESIZE`. The client maps it, unmaps the old one and redraws everything. Until the
+   first `D_DAMAGE` of the new epoch arrives, the desktop keeps showing the previous buffer
+   where it overlaps the new window and leaves the rest white; that packet makes the new
+   buffer current and the desktop unmaps the previous one. A buffer replaced before the client
+   used it is released at once, and a client whose `shm_map` of such an ID fails with
+   `ENOENT` waits for the newer `D_RESIZE` that is already queued behind it.
 
-The ABI exposes a page-aligned SHM mapping without its length. A desktop reading
-a claimed full-window buffer could cross the end of the object. The transfer
-protocol bounds every compositor read to the first x86 page, including when a
-client supplies an undersized object. This costs a copy and an acknowledgement
-per changed tile. The retained image also lets the desktop uncover or move a
-window while the client is asleep. The graphics limits are 4,096 × 2,160 pixels,
-16 windows and 16 actions per window.
+Hidden or covered windows cost nothing but their buffer: the desktop recomposites from the
+live buffer whenever it must uncover or move a window, even while the client sleeps. The graphics
+limits are 4,096 × 2,160 pixels, 16 windows and 16 actions per window. The kernel allows 32 SHM
+mappings per process, which is what the desktop's two buffers per window (current and next)
+can use at most.
 
 The desktop keeps its own back buffer. A cursor move recomposites its old and new
 footprints and any control whose hover state changed. Its receive timeout follows
@@ -95,17 +100,17 @@ The atlas contains printable ASCII, Latin-1 and the additional Turkish letters.
 Faces are 13 px regular, 16 px regular, 15 px semibold, 15 px bold, 20 px bold and
 15 px monospace. The title masks interpolate the supplied Medium and Bold weights.
 Each glyph stores an offset, bearings, dimensions, advance and cropped 8-bit
-coverage. All apps load the same `/fonts/ui.pzf` asset. Both font licenses ship
+coverage. All apps map the same `/fonts/ui.pzf` asset with `map_file`, which shares its pages between processes (a process falls back to reading it into private memory if the call fails). Both font licenses ship
 alongside it.
 
-Override `NOTO_DIR` and `MONO_FONT` for another font installation. Builds with
+Override `NOTO_DIR` and `MONO_FONT` for another font installation. The browser atlas `web.pzf` is stored uncompressed (`PZW2`) so Ufuk can map it the same way. Builds with
 the source fonts and Pillow regenerate the atlas. Other machines use the bundled
 snapshot. To regenerate that snapshot on the standard font installation, run
 `python3 tools/mkfont.py user/root/fonts/ui.pzf`.
 
 On Linux, `make screens` builds the production app and desktop sources against
 the host syscall implementation. It runs them as separate processes, uses real
-pipes for the shell and a padded in-memory framebuffer, and saves PNGs under
+pipes for the shell and a padded in-memory framebuffer, implements `map_file` and `poll` with the host's `mmap` and `poll`, includes a client that sends the desktop damage rectangles with wrong numbers, and saves PNGs under
 `build/screens/`. The harness uses the staged initrd as its read-only filesystem.
 Its RTC and memory totals are fixtures. `make test` runs the kernel and userspace
 self-tests separately in QEMU.

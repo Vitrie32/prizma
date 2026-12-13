@@ -30,6 +30,9 @@ void blit(Canvas c, int x, int y, Canvas src, Rect region);
 void alpha_mask(Canvas c, Rect r, const uint8_t *alpha, int stride, Color color);
 /* Draws a w x h image of 0xAARRGGBB pixels (straight alpha) at x, y. */
 void blit_argb(Canvas c, int x, int y, int w, int h, const uint32_t *pixels);
+/* Read-only contents of a font atlas file (up to max bytes): shared between processes where the
+ * kernel can map it, otherwise read into private memory. Never freed. NULL on failure. */
+uint8_t *atlas_load(const char *path, size_t max, size_t *size);
 bool fonts_load(void);
 int glyph(Canvas c, int x, int baseline, Font font, Color color, uint32_t cp);
 void text(Canvas c, int x, int baseline, Font font, Color color, const char *s);

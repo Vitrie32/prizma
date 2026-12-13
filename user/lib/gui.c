@@ -12,31 +12,22 @@ void window_send(Window *w, const DisplayPacket *p) {
     if (rc < 0) exit(1);
 }
 
-static bool allocate_surface(Window *w, size_t pixels) {
-    int id = shm_create((TILE*TILE+pixels)*sizeof(Color));
-    if (id <= 0) return false;
-    intptr_t addr = shm_map(id);
-    if (addr <= 0) return false;
-    int old = w->shm;
-    if (old) shm_unmap(old);
-    w->shm=id; w->page=(Color *)addr; w->capacity=pixels;
-    return true;
-}
-
+/* Maps the buffer the desktop made for the new geometry and drops the old one. The desktop frees
+ * a buffer that was replaced before the client drew into it, so a vanished ID is not an error:
+ * a newer D_RESIZE is already queued behind this one. */
 static bool resize(Window *w, const DisplayPacket *p) {
     int width = p->size.w, height = p->size.h;
-    if (width <= 0 || height <= 0 || width > MAX_WIDTH || height > MAX_HEIGHT) return false;
-    size_t pixels=(size_t)width*height;
-    if (pixels>w->capacity && !allocate_surface(w,pixels)) return false;
-    Color *saved=realloc(w->previous.pixels,pixels*sizeof(Color));
-    if (!saved) return false;
-    w->previous=canvas(saved,width,height,width);
-    w->surface=canvas(w->page+TILE*TILE,width,height,width);
+    if (width <= 0 || height <= 0 || width > MAX_WIDTH || height > MAX_HEIGHT || p->size.shm <= 0) return false;
+    intptr_t addr = shm_map(p->size.shm);
+    if (addr == -PRIZMA_ENOENT) return true;
+    if (addr <= 0) return false;
+    if (w->shm) shm_unmap(w->shm);
+    w->shm = p->size.shm;
+    w->surface = canvas((Color *)addr,width,height,width);
+    /* Fresh memory is black. Anything the app leaves undrawn should look like an empty window. */
+    fill(w->surface,w->surface.clip,WHITE);
     w->epoch = p->size.epoch;
-    w->tiles = ((width+31)/32)*((height+31)/32);
-    w->cursor = 0;
-    memset(w->dirty,0,w->tiles);
-    memset(w->valid,0,w->tiles);
+    w->dirty = BOX(0,0,0,0);
     w->us = p->size.us;
     return true;
 }
@@ -45,9 +36,8 @@ bool window_create(Window *w, const char *title, int width, int height, enum App
     memset(w,0,sizeof(*w));
     w->server = service_lookup("display");
     if (w->server <= 0 || !fonts_load()) return false;
-    if (width<=0 || height<=0 || width>MAX_WIDTH || height>MAX_HEIGHT ||
-        !allocate_surface(w,(size_t)width*height)) return false;
-    DisplayPacket p = {.type=D_CREATE,.create={w->shm,width,height,icon,""}};
+    if (width<=0 || height<=0 || width>MAX_WIDTH || height>MAX_HEIGHT) return false;
+    DisplayPacket p = {.type=D_CREATE,.create={width,height,icon,""}};
     snprintf(p.create.title,sizeof(p.create.title),"%s",title);
     window_send(w,&p);
     int64_t end = uptime()+5000;
@@ -55,50 +45,38 @@ bool window_create(Window *w, const char *title, int width, int height, enum App
     while (uptime() < end && !msg_recv(&raw,max_i(0,(int)(end-uptime())))) {
         if (raw.sender != (uint32_t)w->server || !display_decode(&raw,&p)) continue;
         if (p.type == D_REJECT) break;
-        if (p.type == D_READY) return resize(w,&p);
+        if (p.type == D_READY) return resize(w,&p) && w->shm;
     }
     return false;
 }
 
 Canvas window_buffer(Window *w) { return w->surface; }
 
+/* One rectangle in flight at a time. Whatever is drawn meanwhile accumulates in w->dirty and goes
+ * out in a single packet once the desktop has acknowledged the previous one. */
 static void upload(Window *w) {
-    if (w->pending) return;
-    for (int n = 0; n < w->tiles; n++) {
-        int index = w->cursor++;
-        if (w->cursor == w->tiles) w->cursor = 0;
-        if (!w->dirty[index]) continue;
-        w->dirty[index] = 0;
-        int cols = (w->surface.w+31)/32;
-        Rect r = intersection(w->surface.clip,BOX(index%cols*TILE,index/cols*TILE,TILE,TILE));
-        bool different=!w->valid[index];
-        for (int y=r.y; !different && y<r.y+r.h; y++)
-            different=memcmp(w->surface.pixels+y*w->surface.stride+r.x,
-                             w->previous.pixels+y*w->previous.stride+r.x,r.w*sizeof(Color))!=0;
-        if (!different) continue;
-        blit(w->previous,r.x,r.y,w->surface,r);
-        w->valid[index]=1;
-        blit(canvas(w->page,r.w,r.h,r.w),0,0,w->surface,r);
-        DisplayPacket p = {.type=D_DAMAGE,.damage={w->epoch,++w->ticket,w->shm,r}};
-        window_send(w,&p);
-        w->pending = true;
-        return;
-    }
+    if (w->pending || !w->dirty.w) return;
+    DisplayPacket p = {.type=D_DAMAGE,.damage={w->epoch,++w->ticket,w->dirty}};
+    w->dirty = BOX(0,0,0,0);
+    window_send(w,&p);
+    w->pending = true;
 }
 
 void window_present(Window *w, Rect damage) {
     Rect r = intersection(damage,w->surface.clip);
     if (!r.w || !r.h) return;
-    int cols = (w->surface.w+31)/32;
-    for (int y = r.y/TILE; y <= (r.y+r.h-1)/TILE; y++)
-        for (int x = r.x/TILE; x <= (r.x+r.w-1)/TILE; x++) w->dirty[y*cols+x] = 1;
+    if (w->dirty.w) {
+        int x = min_i(w->dirty.x,r.x), y = min_i(w->dirty.y,r.y);
+        int right = max_i(w->dirty.x+w->dirty.w,r.x+r.w), bottom = max_i(w->dirty.y+w->dirty.h,r.y+r.h);
+        r = BOX(x,y,right-x,bottom-y);
+    }
+    w->dirty = r;
     upload(w);
 }
 
 void window_destroy(Window *w) {
     window_send(w,&(DisplayPacket){.type=D_DESTROY});
     shm_unmap(w->shm);
-    free(w->previous.pixels);
 }
 
 int window_next(Window *w, GuiEvent *e, int timeout) {

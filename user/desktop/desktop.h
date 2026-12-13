@@ -1,13 +1,18 @@
 #pragma once
 #include <gui.h>
 enum { WINDOW_LIMIT=16, BAR=52, CAPTION=40 };
+/* A window's pixels live in a shared memory object that this process created, so its size is known.
+ * The client draws into it; the desktop only reads. */
+typedef struct { int shm; Canvas pixels; } Buffer;
 typedef struct {
-    int pid, shm, icon;
+    int pid, icon;
     uint32_t epoch;
     Rect frame, restore;
     bool hidden, maximized, disconnected;
-    Canvas image;
-    const Color *page;
+    /* live is what the client last drew into. After a resize it still has the old size (the
+     * desktop shows what it covers and leaves the rest white) until the first D_DAMAGE of the
+     * new epoch arrives; next is the buffer made for that epoch until then. */
+    Buffer live, next;
     char title[96];
     struct { char id[32], label[64]; } actions[MAX_ACTIONS];
     int action_count;

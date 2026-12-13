@@ -2,16 +2,10 @@
 #include <display_proto.h>
 #include <prizma.h>
 
-enum { MAX_TILES = ((MAX_WIDTH+31)/32)*((MAX_HEIGHT+31)/32) };
 typedef struct {
-    Canvas surface;
+    Canvas surface; /* the pixels the desktop shows: shared memory, one copy */
     int server, shm;
-    size_t capacity;
-    Canvas previous;
-    Color *page;
-    uint8_t dirty[MAX_TILES];
-    uint8_t valid[MAX_TILES];
-    int cursor, tiles;
+    Rect dirty;     /* changed since the last D_DAMAGE; empty when w is 0 */
     uint32_t epoch, ticket;
     bool pending, us, focused;
 } Window;

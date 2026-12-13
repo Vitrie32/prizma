@@ -4,63 +4,40 @@
 #include "util.h"
 #include <prizma.h>
 
-char *stbi_zlib_decode_malloc(const char *buffer, int len, int *outlen);
-
 struct __attribute__((packed)) rec { uint32_t offset; int8_t left, top; uint8_t w, h; uint16_t adv; };
 struct fontinfo { uint8_t face, size, ascent, descent; };
 
+/* The atlas points into the file itself (mapped and shared with every other browser process). */
 static struct {
     int nfonts, nglyphs;
-    uint32_t *cps;
-    struct fontinfo *fonts;
-    struct rec *records;
-    uint8_t *masks;
-    char *raw;
+    const uint32_t *cps;
+    const struct fontinfo *fonts;
+    const struct rec *records;
+    const uint8_t *masks;
 } F;
 
 bool webfont_load(void) {
-    if (F.raw) return true;
-    const char *path = "Sistem:/Yazı Tipleri/web.pzf";
-    struct prizma_stat st;
-    if (stat(path, &st) || st.size < 16 || st.size > 4 * 1024 * 1024) return false;
-    int fd = open(path);
-    if (fd < 0) return false;
-    uint8_t *data = malloc(st.size);
-    size_t n = 0;
-    while (data && n < st.size) {
-        int64_t got = read(fd, data + n, st.size - n);
-        if (got <= 0) break;
-        n += (size_t)got;
-    }
-    close(fd);
-    if (!data || n != st.size || memcmp(data, "PZW1", 4)) { free(data); return false; }
-    uint32_t nfonts, nglyphs, raw_size;
+    if (F.records) return true;
+    size_t n;
+    const uint8_t *data = atlas_load("Sistem:/Yazı Tipleri/web.pzf", 4 * 1024 * 1024, &n);
+    if (!data || n < 16 || memcmp(data, "PZW2", 4)) return false;
+    uint32_t nfonts, nglyphs, mask_len;
     memcpy(&nfonts, data + 4, 4);
     memcpy(&nglyphs, data + 8, 4);
-    memcpy(&raw_size, data + 12, 4);
+    memcpy(&mask_len, data + 12, 4);
     size_t head = 16 + (size_t)nglyphs * 4 + (size_t)nfonts * sizeof(struct fontinfo);
-    if (!nfonts || !nglyphs || nfonts > 256 || nglyphs > 4096 || head >= n || raw_size > 16u * 1024 * 1024 ||
-        raw_size < (size_t)nfonts * nglyphs * sizeof(struct rec)) { free(data); return false; }
-    int out = 0;
-    char *raw = stbi_zlib_decode_malloc((const char *)data + head, (int)(n - head), &out);
-    if (!raw || (uint32_t)out != raw_size) { free(raw); free(data); return false; }
+    size_t table = (size_t)nfonts * nglyphs * sizeof(struct rec);
+    if (!nfonts || !nglyphs || nfonts > 256 || nglyphs > 4096 || head + table + mask_len != n) return false;
+    const struct rec *records = (const struct rec *)(data + head);
+    /* Offsets come from a file: check them once instead of on every glyph. */
+    for (size_t i = 0; i < (size_t)nfonts * nglyphs; i++)
+        if ((uint64_t)records[i].offset + (uint32_t)records[i].w * records[i].h > mask_len) return false;
     F.nfonts = (int)nfonts;
     F.nglyphs = (int)nglyphs;
-    F.cps = malloc(nglyphs * 4);
-    F.fonts = malloc(nfonts * sizeof(struct fontinfo));
-    if (!F.cps || !F.fonts) { free(raw); free(data); return false; }
-    memcpy(F.cps, data + 16, nglyphs * 4);
-    memcpy(F.fonts, data + 16 + nglyphs * 4, nfonts * sizeof(struct fontinfo));
-    F.records = (struct rec *)raw;
-    F.masks = (uint8_t *)raw + (size_t)nfonts * nglyphs * sizeof(struct rec);
-    F.raw = raw;
-    free(data);
-    /* Offsets come from a file: check them once instead of on every glyph. */
-    size_t mask_len = raw_size - (size_t)nfonts * nglyphs * sizeof(struct rec);
-    for (size_t i = 0; i < (size_t)nfonts * nglyphs; i++)
-        if ((uint64_t)F.records[i].offset + (uint32_t)F.records[i].w * F.records[i].h > mask_len) {
-            free(raw); F.raw = NULL; return false;
-        }
+    F.cps = (const uint32_t *)(data + 16);
+    F.fonts = (const struct fontinfo *)(data + 16 + (size_t)nglyphs * 4);
+    F.masks = data + head + table;
+    F.records = records;
     return true;
 }
 
@@ -93,7 +70,7 @@ static int glyph_index(uint32_t cp) {
 }
 
 int webfont_advance(int f, uint32_t cp) {
-    if (f < 0 || !F.raw) return 8 * 16;
+    if (f < 0 || !F.records) return 8 * 16;
     int g = glyph_index(cp);
     return g < 0 ? 0 : F.records[f * F.nglyphs + g].adv;
 }
@@ -112,7 +89,7 @@ int webfont_width16(int f, const char *s, size_t n) {
 int webfont_width(int f, const char *s, size_t n) { return (webfont_width16(f, s, n) + 15) >> 4; }
 
 int webfont_draw(Canvas c, int x, int baseline, int f, Color color, const char *s, size_t n) {
-    if (f < 0 || !F.raw) return 0;
+    if (f < 0 || !F.records) return 0;
     const char *end = s + n;
     int acc = 0;
     while (s < end) {

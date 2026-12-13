@@ -12,14 +12,16 @@ enum { GLYPHS = 95+96+6 };
 static struct glyph_record *records;
 static uint8_t *coverage;
 
-bool fonts_load(void) {
-    if (records) return true;
-    const char *path = "Sistem:/Yazı Tipleri/ui.pzf";
+/* The atlas is read-only data every GUI process needs. map_file shares one copy of its pages
+ * between all of them; where the call is missing or refuses, it is read into private memory. */
+uint8_t *atlas_load(const char *path, size_t max, size_t *size) {
+    uint64_t mapped;
+    intptr_t addr = map_file(path,&mapped);
+    if (addr > 0) { *size = mapped; return (uint8_t *)addr; }
     struct prizma_stat st;
-    size_t header = 4+FONT_COUNT*GLYPHS*sizeof(*records);
-    if (stat(path,&st) || st.size < header || st.size > 1024*1024) return false;
+    if (stat(path,&st) || st.size > max) return NULL;
     int fd = open(path);
-    if (fd < 0) return false;
+    if (fd < 0) return NULL;
     uint8_t *data = malloc(st.size);
     size_t n = 0;
     while (data && n < st.size) {
@@ -28,12 +30,20 @@ bool fonts_load(void) {
         n += got;
     }
     close(fd);
-    if (n != st.size || memcmp(data,"PZF1",4)) { free(data); return false; }
+    if (n != st.size) { free(data); return NULL; }
+    *size = n;
+    return data;
+}
+
+bool fonts_load(void) {
+    if (records) return true;
+    size_t n, header = 4+FONT_COUNT*GLYPHS*sizeof(*records);
+    uint8_t *data = atlas_load("Sistem:/Yazı Tipleri/ui.pzf",1024*1024,&n);
+    if (!data) return false;
+    if (n < header || memcmp(data,"PZF1",4)) return false;
     struct glyph_record *g = (void *)(data+4);
     for (int i = 0; i < FONT_COUNT*GLYPHS; i++)
-        if ((uint64_t)g[i].offset+g[i].width*g[i].height > n-header) {
-            free(data); return false;
-        }
+        if ((uint64_t)g[i].offset+g[i].width*g[i].height > n-header) return false;
     records = g;
     coverage = data+header;
     return true;

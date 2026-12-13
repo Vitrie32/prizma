@@ -2,7 +2,6 @@
 import argparse
 from pathlib import Path
 import struct
-import zlib
 from PIL import Image, ImageFont
 
 CODEPOINTS = list(range(32, 127)) + list(range(160, 256)) + sorted(map(ord, "ğĞıİşŞ"))
@@ -40,7 +39,9 @@ WEB_FACES = (  # face id (see user/ufuk/webfont.h), file, sizes
 
 
 def web_atlas(args):
-    """PZW1: header, code point table, font table, then one zlib stream of glyph records and masks.
+    """PZW2: header, code point table, font table, glyph records, then the masks. Nothing is compressed:
+    the browser maps the file and shares its pages with every other browser process, which costs less
+    memory than a private decompressed copy.
 
     Glyph record: u32 mask offset, i8 left, i8 top, u8 width, u8 height, u16 advance in 1/16 px."""
     records, masks, fonts = bytearray(), bytearray(), bytearray()
@@ -62,13 +63,12 @@ def web_atlas(args):
                                            y + (box[1] if box else 0), width, height,
                                            round(font.getlength(char) * 16)))
                 if pixels:
-                    # 16 coverage levels look the same at these sizes and compress far better.
+                    # 16 coverage levels look the same at these sizes.
                     masks.extend(bytes(min(255, (v + 8) // 17 * 17) for v in pixels.tobytes()))
-    body = zlib.compress(bytes(records + masks), 9)
-    header = struct.pack("<4sIII", b"PZW1", count, len(WEB_CODEPOINTS), len(records) + len(masks))
+    header = struct.pack("<4sIII", b"PZW2", count, len(WEB_CODEPOINTS), len(masks))
     table = struct.pack(f"<{len(WEB_CODEPOINTS)}I", *WEB_CODEPOINTS)
     args.web.parent.mkdir(parents=True, exist_ok=True)
-    args.web.write_bytes(header + table + bytes(fonts) + body)
+    args.web.write_bytes(header + table + bytes(fonts) + records + masks)
 
 
 def main():

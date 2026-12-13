@@ -2,7 +2,10 @@
 #include <gfx.h>
 #include <prizma/abi.h>
 
-/* One top-level window per sender PID. Wire layout is little-endian x86_64. */
+/* One top-level window per sender PID. Wire layout is little-endian x86_64.
+ * The desktop creates the pixel buffer of each window (D_READY and D_RESIZE carry its shared memory ID,
+ * and the epoch names it), so it always knows how large the object is. The client maps it, draws into
+ * it and announces changed rectangles with D_DAMAGE. */
 enum DisplayType {
     D_CREATE = 0x50330001, D_TITLE, D_DAMAGE, D_DESTROY, D_ACTION, D_LAYOUT_SET,
     D_OPEN_FILE, D_READY, D_REJECT, D_ACK, D_RESIZE, D_CLOSE, D_FOCUS, D_BLUR,
@@ -18,14 +21,14 @@ enum { MENU_ITEMS = 12, CLIP_MAX = 3800 };
 enum { MENU_SEPARATOR = 1, MENU_DISABLED = 2 }; /* item flags; a separator is drawn above the item */
 typedef struct { char id[24], label[40]; uint32_t flags; } MenuItem;
 enum AppIcon { ICON_TERMINAL, ICON_FILES, ICON_EDITOR, ICON_MONITOR, ICON_SETTINGS, ICON_BROWSER, ICON_COUNT };
-enum { TILE = 32, MAX_WIDTH = 4096, MAX_HEIGHT = 2160, MAX_ACTIONS = 16 };
+enum { MAX_WIDTH = 4096, MAX_HEIGHT = 2160, MAX_ACTIONS = 16 };
 typedef struct {
     uint32_t type;
     union {
-        struct { int32_t shm, w, h, icon; char title[96]; } create;
+        struct { int32_t w, h, icon; char title[96]; } create;
         char title[96];
-        struct { uint32_t epoch, ticket; int32_t shm; Rect rect; } damage;
-        struct { uint32_t epoch; int32_t w, h, maximized, us; } size;
+        struct { uint32_t epoch, ticket; Rect rect; } damage;
+        struct { uint32_t epoch; int32_t w, h, maximized, us, shm; } size;
         struct { char id[32], label[64]; } action;
         char id[32], path[PRIZMA_PATH_MAX];
         struct prizma_input_event key;

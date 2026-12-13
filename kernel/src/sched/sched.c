@@ -14,6 +14,7 @@ void sched_thread_started(void);
 
 extern char kernel_stack_top[]; /* arch/entry.S */
 
+struct waitqueue poll_waiters;
 static struct thread boot_thread;
 static uint8_t boot_fpu[512] __attribute__((aligned(16)));
 static struct thread *current, *idle;

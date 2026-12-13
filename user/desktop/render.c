@@ -81,13 +81,14 @@ static void window_draw(Canvas c,int slot) {
         }
     }
     int x=f.x+1,y=f.y+CAPTION;
-    /* Trim client pixels to the inside of the two rounded bottom corners. */
-    int width=w->image.w,height=w->image.h;
-    blit(c,x,y,w->image,BOX(0,0,width,height-7));
+    /* Trim client pixels to the inside of the two rounded bottom corners. The buffer can be smaller
+     * than the window right after a resize; blit stops at its edge and the frame's white shows. */
+    int width=f.w-2,height=f.h-CAPTION-1;
+    blit(c,x,y,w->live.pixels,BOX(0,0,width,height-7));
     static const int inset[]={0,0,1,1,2,3,5};
     for (int i=0;i<7;i++) {
         int j=height-7+i;
-        blit(c,x+inset[i],y+j,w->image,BOX(inset[i],j,width-2*inset[i],1));
+        blit(c,x+inset[i],y+j,w->live.pixels,BOX(inset[i],j,width-2*inset[i],1));
     }
 }
 

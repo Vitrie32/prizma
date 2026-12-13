@@ -3,14 +3,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { HISTORY=384, COLUMNS=460, LINE_HEIGHT=23, CELL=9 };
+enum { HISTORY=384, COLUMNS=460, LINE_HEIGHT=23, CELL=9, PIPE_BYTES=4096 };
 typedef struct { uint32_t cp; uint8_t fg,bg; } Cell;
 static Cell history[HISTORY][COLUMNS];
 static const Color palette[]={INK,0xa4262c,0x176b34,0x795500,0x1559a0,0x813b86,0x00646e,0x555555,
     0x505050,0xb52228,0x167239,0x815a00,ACCENT,0x804294,ACCENT,0x393939,WHITE};
 static Window win;
 static int first,rows=1,row,col,offset,fg,bg=16,columns,visible;
-static int shell_pid,reader_pid,writer_pid;
+static int shell_pid,shell_in=-1,shell_out=-1;
+static size_t backlog; /* bytes sent to the shell since it last printed something */
 static char edit[510],escape_seq[40],utf[5];
 static int escape_len,parser,utf_len,utf_need;
 static size_t caret;
@@ -138,43 +139,6 @@ static void draw(void) {
     }
     window_present(&win,c.clip);
 }
-static int send_bytes(int pid,const void *p,size_t n) {
-    int rc;
-    do {
-        rc=msg_send(pid,p,n);
-        if (rc==-PRIZMA_EAGAIN) sleep(1);
-    } while (rc==-PRIZMA_EAGAIN);
-    return rc;
-}
-/* Helpers block on pipe I/O independently of the GUI thread. Only their parent can supply stdin. */
-static int relay(const char *mode,const char *parent) {
-    uint64_t target;
-    if (!str_to_u64(parent,&target) || !target || target>0x7fffffff) return 1;
-    if (!strcmp(mode,"--output")) {
-        char data[1025]={1};
-        int64_t n;
-        while ((n=read(0,data+1,sizeof(data)-1))>0) {
-            if (send_bytes(target,data,n+1)<0) return 1;
-        }
-        data[0]=0;
-        send_bytes(target,data,1);
-    } else {
-        struct prizma_msg raw;
-        for (;;) {
-            int rc=msg_recv(&raw,5000);
-            if (rc==-PRIZMA_ETIMEDOUT) {
-                /* If the window died, closing this writer gives the shell EOF. */
-                char ping=0;
-                if (msg_send(target,&ping,1)==-PRIZMA_ESRCH) return 0;
-                continue;
-            }
-            if (rc<0) return 1;
-            if (raw.sender==target && raw.len<=sizeof(edit)+1 &&
-                write_all(1,raw.data,raw.len)<0) return 1;
-        }
-    }
-    return 0;
-}
 static void stop_child(int pid) {
     if (pid>0) { int status; kill(pid); waitpid(pid,&status); }
 }
@@ -182,16 +146,13 @@ static bool start_shell(void) {
     int in[2],out[2];
     if (pipe(in)<0) return false;
     if (pipe(out)<0) { close(in[0]); close(in[1]); return false; }
-    char parent[16];
-    snprintf(parent,sizeof(parent),"%d",getpid());
     const char *shell[]={"Sistem:/Programlar/sh","--pipes",NULL};
-    const char *reader[]={"Sistem:/Programlar/terminal","--output",parent,NULL};
-    const char *writer[]={"Sistem:/Programlar/terminal","--input",parent,NULL};
     shell_pid=spawn_fds(shell[0],shell,(int[]){in[0],out[1],out[1]});
-    if (shell_pid>0) reader_pid=spawn_fds(reader[0],reader,(int[]){out[0],-1,-1});
-    if (reader_pid>0) writer_pid=spawn_fds(writer[0],writer,(int[]){-1,in[1],-1});
-    close(in[0]); close(in[1]); close(out[0]); close(out[1]);
-    return writer_pid>0;
+    /* The shell holds its own ends now; keeping ours would stop the pipes from ever reporting EOF. */
+    close(in[0]); close(out[1]);
+    if (shell_pid<=0) { close(in[1]); close(out[0]); return false; }
+    shell_in=in[1]; shell_out=out[0];
+    return true;
 }
 static bool input(const GuiEvent *e) {
     const struct prizma_input_event *k=&e->p.key;
@@ -225,11 +186,13 @@ static bool input(const GuiEvent *e) {
         caret=prev;
         break;
     case PRIZMA_KEY_ENTER: {
+        /* Writing to a full pipe would block the window, so a line waits while the shell has a backlog. */
+        if (backlog+len+1>PIPE_BYTES) return false;
         edit[len]='\n';
-        int rc=msg_send(writer_pid,edit,len+1);
+        int rc=write_all(shell_in,edit,len+1);
         edit[len]=0;
-        if (rc==-PRIZMA_EAGAIN) return false;
         if (rc<0) { failure="Kabuk girdisi kapandı"; break; }
+        backlog+=len+1;
         for (size_t i=0;i<len;i++) feed(edit[i]);
         feed('\n');
         edit[0]=0; caret=0;
@@ -247,46 +210,64 @@ static bool input(const GuiEvent *e) {
     }
     return true;
 }
-int main(int argc,char **argv) {
-    if (argc==3 && (!strcmp(argv[1],"--input") || !strcmp(argv[1],"--output")))
-        return relay(argv[1],argv[2]);
+/* Reacts to one event; true when the window needs to be drawn again. */
+static bool handle(const GuiEvent *e) {
+    if (invoked(e,"clear") || picked(e,"clear")) clear_screen();
+    else if (picked(e,"paste")) clipboard_get(&win);
+    else if (picked(e,"copy_line")) clipboard_set(&win,edit,strlen(edit));
+    else if (right_clicked(e,win.surface.clip)) {
+        Menu m;
+        menu_begin(&m);
+        menu_add(&m,"paste","Yapıştır",0);
+        menu_add(&m,"copy_line","Yazılan satırı kopyala",edit[0]?0:MENU_DISABLED);
+        menu_add(&m,"clear","Ekranı temizle",MENU_SEPARATOR);
+        menu_show(&win,&m,e->p.mouse.x,e->p.mouse.y);
+        return false;
+    } else if (e->p.type==D_CLIP_DATA) {
+        /* Paste into the line being edited; stop at the first line break so a paste never runs a command. */
+        const char *text;
+        size_t n,len=strlen(edit);
+        if (!clipboard_text(e,&text,&n)) return false;
+        size_t take=0;
+        while (take<n && text[take]!='\n' && text[take]!='\r' && len+take+1<sizeof(edit)) take++;
+        memmove(edit+caret+take,edit+caret,len-caret+1);
+        memcpy(edit+caret,text,take);
+        caret+=take;
+    }
+    else if (e->p.type==D_KEY) return input(e);
+    else if (e->p.type==D_MOUSE && e->p.mouse.wheel) offset+=3*e->p.mouse.wheel;
+    else if (e->p.type!=D_RESIZE && e->p.type!=D_FOCUS && e->p.type!=D_BLUR) return false;
+    return true;
+}
+/* One process serves both the window and the shell's pipe: poll wakes it for either. */
+int main(void) {
     if (!window_create(&win,"Terminal",590,315,ICON_TERMINAL)) return 1;
     window_action(&win,"clear","Ekranı temizle");
     if (!start_shell()) failure="Kabuk başlatılamadı";
     draw();
     GuiEvent e;
-    while (window_next(&win,&e,-1)>0 && e.p.type!=D_CLOSE) {
-        if (!e.p.type && e.raw.sender==(unsigned)reader_pid && e.raw.len && e.raw.len<=1025) {
-            if (!e.raw.data[0]) break;
-            for (unsigned i=1;i<e.raw.len;i++) feed(e.raw.data[i]);
-        } else if (invoked(&e,"clear") || picked(&e,"clear")) clear_screen();
-        else if (picked(&e,"paste")) clipboard_get(&win);
-        else if (picked(&e,"copy_line")) clipboard_set(&win,edit,strlen(edit));
-        else if (right_clicked(&e,win.surface.clip)) {
-            Menu m;
-            menu_begin(&m);
-            menu_add(&m,"paste","Yapıştır",0);
-            menu_add(&m,"copy_line","Yazılan satırı kopyala",edit[0]?0:MENU_DISABLED);
-            menu_add(&m,"clear","Ekranı temizle",MENU_SEPARATOR);
-            menu_show(&win,&m,e.p.mouse.x,e.p.mouse.y);
-            continue;
-        } else if (e.p.type==D_CLIP_DATA) {
-            /* Paste into the line being edited; stop at the first line break so a paste never runs a command. */
-            const char *text;
-            size_t n,len=strlen(edit);
-            if (!clipboard_text(&e,&text,&n)) continue;
-            size_t take=0;
-            while (take<n && text[take]!='\n' && text[take]!='\r' && len+take+1<sizeof(edit)) take++;
-            memmove(edit+caret+take,edit+caret,len-caret+1);
-            memcpy(edit+caret,text,take);
-            caret+=take;
+    for (bool open=true; open;) {
+        struct prizma_pollfd fds[2]={{PRIZMA_POLL_MAILBOX,PRIZMA_POLL_IN,0},{shell_out,PRIZMA_POLL_IN,0}};
+        if (poll(fds,shell_out>=0?2:1,-1)<0) break;
+        bool redraw=false;
+        if (shell_out>=0 && fds[1].revents) {
+            char data[1024];
+            int64_t n=read(shell_out,data,sizeof(data));
+            if (n<=0) break;
+            backlog=0;
+            for (int64_t i=0;i<n;i++) feed(data[i]);
+            redraw=true;
         }
-        else if (e.p.type==D_KEY) { if (!input(&e)) continue; }
-        else if (e.p.type==D_MOUSE && e.p.mouse.wheel) offset+=3*e.p.mouse.wheel;
-        else if (e.p.type!=D_RESIZE && e.p.type!=D_FOCUS && e.p.type!=D_BLUR) continue;
-        draw();
+        int rc;
+        while ((rc=window_next(&win,&e,0))>0) {
+            if (e.p.type==D_CLOSE) { open=false; break; }
+            if (!e.p.type) continue; /* not from the desktop */
+            redraw|=handle(&e);
+        }
+        if (rc<0) break;
+        if (redraw && open) draw();
     }
-    stop_child(shell_pid); stop_child(writer_pid); stop_child(reader_pid);
+    stop_child(shell_pid);
     window_destroy(&win);
     return 0;
 }

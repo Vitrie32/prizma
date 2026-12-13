@@ -30,6 +30,7 @@ static int enqueue(struct process *p, uint32_t sender, const void *data, uint32_
     p->mbox_tail = m;
     p->mbox_count++;
     waitqueue_wake_all(&p->mbox_wait);
+    waitqueue_wake_all(&poll_waiters);
     return 0;
 }
 

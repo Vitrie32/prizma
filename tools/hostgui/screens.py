@@ -1,4 +1,5 @@
 """Exercise the real ELF entry points with the host ABI and save their composited pixels."""
+import mmap
 import os
 from pathlib import Path
 import signal
@@ -107,6 +108,62 @@ class Session:
 
 
 KEY = dict(f12=0x58, l=0x26, t=0x14, w=0x11, f=0x21, r=0x13, d=0x20, enter=0x1c, tab=0x0f, esc=1, pgdn=0x151, end=0x14f, home=0x147)
+
+
+D_CREATE, D_DAMAGE, D_DESTROY, D_READY, D_ACK = 0x50330001, 0x50330003, 0x50330004, 0x50330008, 0x5033000A
+
+
+def hostile(s):
+    """A client that talks to the desktop by hand, with the right protocol and wrong numbers. The desktop
+    reads the window pixels straight out of the client's shared memory, so it must check every rectangle
+    against the buffer it made, and stay up and keep acknowledging whatever it is sent."""
+    pid = os.getpid()
+    fifo = s.directory / f"pid.{pid}"
+    os.mkfifo(fifo)
+    box = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+    spool = s.directory / f"out.{s.proc.pid}"
+
+    def receive(kind):
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            try:
+                sender, length, offset = struct.unpack("<IIq", os.read(box, 16))
+            except BlockingIOError:
+                time.sleep(.01)
+                continue
+            with spool.open("rb") as file:
+                file.seek(offset)
+                data = file.read(length)
+            if struct.unpack_from("<I", data)[0] == kind:
+                return data
+        raise RuntimeError(f"no message {kind:#x} from the desktop")
+
+    s.send(struct.pack("<Iiii96s", D_CREATE, 300, 200, 0, b"hostile"), pid)
+    epoch, width, height, _, _, shm = struct.unpack_from("<Iiiiii", receive(D_READY), 4)
+    assert (width, height) == (300, 200)
+    with (s.directory / f"shm.{shm}").open("r+b") as file:
+        pixels = mmap.mmap(file.fileno(), 0)
+    assert len(pixels) == width * height * 4  # the desktop made exactly the buffer it describes
+    pixels[:] = struct.pack("<I", 0xff0000) * (width * height)
+
+    def damage(epoch, ticket, x, y, w, h):
+        s.send(struct.pack("<IIIiiii", D_DAMAGE, epoch, ticket, x, y, w, h), pid)
+        assert struct.unpack_from("<I", receive(D_ACK), 4)[0] == ticket  # always acknowledged
+
+    damage(epoch, 1, 0, 0, width, height)
+    s.settle()
+    assert (255, 0, 0) in {color for _, color in s.image().getcolors(maxcolors=1 << 22)}
+    for ticket, rect in enumerate(((0, 0, width + 1, height), (0, 0, width, height + 1), (1, 0, width, height),
+                                   (-1, 0, 10, 10), (0, -5, 10, 10), (0, 0, 0, 10), (0, 0, 10, 0),
+                                   (0, 0, -10, 10), (2 ** 31 - 1, 0, 2 ** 31 - 1, 5), (0, 0, 2 ** 31 - 1, 2 ** 31 - 1),
+                                   (-2 ** 31, -2 ** 31, 2 ** 31 - 1, 2 ** 31 - 1), (100, 100, 2 ** 31 - 1, 1)), 2):
+        damage(epoch, ticket, *rect)
+        damage(epoch + 7, ticket + 100, 0, 0, width, height)  # a stale or invented epoch
+    s.settle()
+    s.send(struct.pack("<I", D_DESTROY), pid)
+    s.settle()
+    pixels.close()
+    os.close(box)
 
 
 def ufuk(s):
@@ -290,6 +347,15 @@ def main():
 
         s.launch("metin")
         s.save("editor")
+        # Drag the bottom right corner: the window is drawn again at the new size.
+        s.drag((895, 501), (1100, 650))
+        s.save("editor-resized")
+        s.click(400, 57)
+        s.click(400, 57)
+        s.save("editor-maximized")
+        s.click(400, 20)
+        s.click(400, 20)
+        s.save("editor-restored")
         s.key(0x3e, mod=4)
         s.settle()
         s.launch("sistem")
@@ -303,6 +369,7 @@ def main():
         s.click(1155, 773)
         s.until(lambda: (s.directory / "layout").read_text() == "tr")
 
+        hostile(s)
         ufuk(s)
 
         # Short, unknown and unauthorized messages must leave the desktop intact.

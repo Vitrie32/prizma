@@ -495,7 +495,9 @@ static int64_t sys_ping(uint64_t ip, uint64_t timeout) {
     return r;
 }
 
-/* Waits until one of the descriptors (or the mailbox) is ready, polling every 10 ms. */
+/* Waits until one of the descriptors (or the mailbox) is ready. Sleeps on poll_waiters, which
+ * every pipe, mailbox and socket change wakes; the 250 ms cap only covers a wake-up that lands
+ * between the check and the sleep. */
 static int64_t sys_poll(struct process *p, uint64_t user_fds, uint64_t count, int64_t timeout) {
     if (count > 64) return -PRIZMA_EINVAL;
     struct prizma_pollfd fds[64];
@@ -520,7 +522,10 @@ static int64_t sys_poll(struct process *p, uint64_t user_fds, uint64_t count, in
             if (copy_to_user((void *)user_fds, fds, count * sizeof(fds[0]))) return -PRIZMA_EFAULT;
             return ready;
         }
-        thread_sleep_ms(10);
+        uint64_t now = timer_uptime_ms(), wait = deadline - now < 250 ? deadline - now : 250;
+        uint64_t fl = irq_save();
+        waitqueue_sleep_timeout(&poll_waiters, wait ? wait : 1);
+        irq_restore(fl);
     }
 }
 

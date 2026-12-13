@@ -65,11 +65,15 @@ static void focus_visible(void) {
     }
     focus(slot);
 }
+static void release(Buffer *b) {
+    if (b->shm) shm_unmap(b->shm);
+    *b=(Buffer){0};
+}
 static void remove_window(int slot) {
     Client *w=&desk.clients[slot];
     Rect old=w->frame;
-    shm_unmap(w->shm);
-    free(w->image.pixels);
+    release(&w->live);
+    release(&w->next);
     for (int i=0;i<desk.count;i++) if (desk.order[i]==slot) {
         memmove(desk.order+i,desk.order+i+1,(desk.count-i-1)*sizeof(int));
         break;
@@ -83,44 +87,36 @@ static void remove_window(int slot) {
     paint(old);
     paint(bar_box());
 }
+/* Gives the client area of the new frame its own buffer. The old frame stays valid if that fails. */
 static bool set_frame(int slot,Rect frame) {
     Client *w=&desk.clients[slot];
     int width=frame.w-2,height=frame.h-CAPTION-1;
-    Color *pixels=malloc((size_t)width*height*sizeof(Color));
-    if (!pixels) return false;
-    Canvas image=canvas(pixels,width,height,width);
-    fill(image,image.clip,WHITE);
-    if (w->image.pixels) blit(image,0,0,w->image,w->image.clip);
-    free(w->image.pixels);
-    w->image=image;
+    int id=shm_create((size_t)width*height*sizeof(Color));
+    if (id<=0) return false;
+    intptr_t addr=shm_map(id);
+    if (addr<=0) { shm_unmap(id); return false; }
+    release(&w->next); /* never drawn into: the client has not answered the previous resize */
+    w->next=(Buffer){id,canvas((Color *)addr,width,height,width)};
     w->frame=frame;
     w->epoch=++next_epoch;
     return true;
 }
 static void configure(int slot,int type) {
     Client *w=&desk.clients[slot];
-    notify(slot,(DisplayPacket){.type=type,.size={w->epoch,w->image.w,w->image.h,w->maximized,desk.us}});
-}
-static bool available_shm(int id) {
-    if (id<=0) return false;
-    for (int i=0;i<WINDOW_LIMIT;i++) if (desk.clients[i].shm==id) return false;
-    return true;
+    notify(slot,(DisplayPacket){.type=type,.size={w->epoch,w->next.pixels.w,w->next.pixels.h,
+        w->maximized,desk.us,w->next.shm}});
 }
 static void create(int pid,const DisplayPacket *p) {
     int slot=slot_for(0);
     if (slot<0 || p->create.w<1 || p->create.w>MAX_WIDTH || p->create.h<1 ||
-        p->create.h>MAX_HEIGHT || p->create.shm<=0 ||
-        p->create.icon<0 || p->create.icon>=ICON_COUNT) goto reject;
-    if (!available_shm(p->create.shm)) goto reject;
+        p->create.h>MAX_HEIGHT || p->create.icon<0 || p->create.icon>=ICON_COUNT) goto reject;
     int width=clamp_i(p->create.w+2,220,desk.back.w);
     int height=clamp_i(p->create.h+CAPTION+1,100,bar_box().y);
     int x=clamp_i((desk.back.w-width)/2-94+(desk.count%5)*58,0,desk.back.w-width);
     int y=clamp_i(42+(desk.count%6)*54,0,bar_box().y-height);
-    intptr_t addr=shm_map(p->create.shm);
-    if (addr<=0) goto reject;
-    if (!set_frame(slot,BOX(x,y,width,height))) { shm_unmap(p->create.shm); goto reject; }
+    if (!set_frame(slot,BOX(x,y,width,height))) goto reject;
     Client *w=&desk.clients[slot];
-    w->pid=pid; w->page=(const Color *)addr; w->shm=p->create.shm; w->icon=p->create.icon;
+    w->pid=pid; w->icon=p->create.icon;
     snprintf(w->title,sizeof(w->title),"%s",p->create.title);
     desk.order[desk.count++]=slot;
     configure(slot,D_READY);
@@ -269,21 +265,16 @@ static void message(int pid,const DisplayPacket *p) {
     Client *w=&desk.clients[slot];
     switch (p->type) {
     case D_DAMAGE: {
+        /* The buffer is ours, so the rectangle is checked against its real size. An old epoch
+         * or an invalid rectangle is ignored; either way the ticket is acknowledged. */
         Rect r=p->damage.rect;
-        if (w->epoch==p->damage.epoch && r.w>0 && r.w<=TILE && r.h>0 && r.h<=TILE &&
-            r.x>=0 && r.x<=w->image.w-r.w && r.y>=0 && r.y<=w->image.h-r.h) {
-            if (p->damage.shm!=w->shm) {
-                intptr_t addr=available_shm(p->damage.shm)?shm_map(p->damage.shm):-1;
-                if (addr<=0) {
-                    notify(slot,(DisplayPacket){.type=D_ACK,.value=p->damage.ticket});
-                    break;
-                }
-                shm_unmap(w->shm);
-                w->shm=p->damage.shm; w->page=(const Color *)addr;
-            }
-            Canvas tile=canvas((Color *)w->page,r.w,r.h,r.w);
-            blit(w->image,r.x,r.y,tile,tile.clip);
-            if (!w->hidden) paint(BOX(w->frame.x+1+r.x,w->frame.y+CAPTION+r.y,r.w,r.h));
+        Canvas c=(w->next.shm?w->next:w->live).pixels;
+        if (w->epoch==p->damage.epoch && r.w>0 && r.h>0 && r.x>=0 && r.y>=0 &&
+            r.x<=c.w-r.w && r.y<=c.h-r.h) {
+            bool adopt=w->next.shm;
+            if (adopt) { release(&w->live); w->live=w->next; w->next=(Buffer){0}; }
+            if (!w->hidden) paint(adopt ? BOX(w->frame.x+1,w->frame.y+CAPTION,c.w,c.h) :
+                BOX(w->frame.x+1+r.x,w->frame.y+CAPTION+r.y,r.w,r.h));
         }
         notify(slot,(DisplayPacket){.type=D_ACK,.value=p->damage.ticket});
         break;

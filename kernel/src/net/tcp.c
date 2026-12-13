@@ -55,7 +55,7 @@ static uint16_t next_port;
 static bool seq_lt(uint32_t a, uint32_t b) { return (int32_t)(a - b) < 0; }
 static bool seq_le(uint32_t a, uint32_t b) { return (int32_t)(a - b) <= 0; }
 
-static void wake(struct tcp_conn *c) { waitqueue_wake_all(&c->wait); }
+static void wake(struct tcp_conn *c) { waitqueue_wake_all(&c->wait); waitqueue_wake_all(&poll_waiters); }
 
 static uint16_t window_of(struct tcp_conn *c) {
     uint32_t free = RING - c->rcv_len;
