@@ -26,7 +26,9 @@ void pmm_init(void) {
     uint64_t bitmap_phys = 0;
     for (uint64_t i = 0; i < mm->entry_count; i++) {
         struct limine_memmap_entry *e = mm->entries[i];
-        if (e->type == LIMINE_MEMMAP_USABLE && e->length >= bitmap_bytes) { bitmap_phys = e->base; break; }
+        if (e->type != LIMINE_MEMMAP_USABLE) continue;
+        uint64_t base = e->base ? e->base : PAGE_SIZE; /* keep physical page 0 out of use */
+        if (e->base + e->length >= base + bitmap_bytes) { bitmap_phys = base; break; }
     }
     if (!bitmap_phys) panic("pmm: no room for the frame bitmap");
     bitmap = phys_to_virt(bitmap_phys);
