@@ -42,13 +42,13 @@ USER_BUILD := $(BUILD)/user
 USER_CFLAGS := --target=x86_64-unknown-none-elf -std=gnu11 -ffreestanding \
     -fno-stack-protector -fno-pic -fno-pie -mno-mmx -mno-80387 \
     -O2 -g -Wall -Wextra -Werror=implicit-function-declaration -ffunction-sections -fdata-sections \
-    -Iuser/include -Ikernel/include -MMD -MP
+    -Iuser/include -Ikernel/include -Iuser/third_party/bearssl/inc -MMD -MP
 USER_LDFLAGS := -m elf_x86_64 -static -nostdlib -z max-page-size=0x1000 --gc-sections -T user/user.ld
 GUI_PROGRAMS := desktop terminal files editor monitor settings
-USER_PROGRAMS := init sh ls cat echo ps mem uptime hello mkdir rm mv cp touch utest fstest crash $(GUI_PROGRAMS)
+USER_PROGRAMS := init sh ls cat echo ps mem uptime hello mkdir rm mv cp touch ping fetch netinfo utest fstest crash $(GUI_PROGRAMS)
 GUI_BINS := $(addprefix $(USER_BUILD)/bin/,$(GUI_PROGRAMS))
 USER_BINS := $(addprefix $(USER_BUILD)/bin/,$(USER_PROGRAMS))
-USER_LIBOBJ := $(addprefix $(USER_BUILD)/lib/,syscall.o malloc.o stdio.o string.o printf.o)
+USER_LIBOBJ := $(addprefix $(USER_BUILD)/lib/,syscall.o malloc.o stdio.o string.o printf.o libc_extra.o net.o tls.o tls_anchors.o)
 GFX_OBJ := $(addprefix $(USER_BUILD)/lib/,gfx.o font.o brand.o)
 GUI_OBJ := $(addprefix $(USER_BUILD)/lib/,display_proto.o gui.o widgets.o)
 GFX_LIB := $(USER_BUILD)/libgfx.a
@@ -64,7 +64,7 @@ DISK_MB   := 64
 diskflags = -boot d -drive file=$(1),if=none,id=d0,format=raw -device virtio-blk-pci,drive=d0,disable-legacy=off
 
 QEMUFLAGS := -M q35,vmport=on -m 256M -no-reboot -serial stdio -rtc base=localtime $(if $(wildcard /dev/kvm),-accel kvm -cpu host,) \
-	$(call diskflags,$(DISK))
+	$(call diskflags,$(DISK)) -netdev user,id=n0 -device virtio-net-pci,netdev=n0,disable-legacy=off
 
 .PHONY: all kernel run run-uefi test clean distclean
 
@@ -127,9 +127,23 @@ $(GUI_BINS): private APP_LIBS := $(GUI_LIB) $(GFX_LIB)
 $(GUI_BINS): $(GUI_LIB) $(GFX_LIB)
 $(USER_BUILD)/bin/desktop: private APP_OBJ := $(DESKTOP_RENDER)
 $(USER_BUILD)/bin/desktop: $(DESKTOP_RENDER)
-$(USER_BINS): $(USER_BUILD)/bin/%: $(USER_BUILD)/bin/%.o $(USER_CRT) $(USER_LIB) user/user.ld
+$(USER_BINS): $(USER_BUILD)/bin/%: $(USER_BUILD)/bin/%.o $(USER_CRT) $(USER_LIB) $(BEARSSL_LIB) user/user.ld
 	@echo "  LD   $@"
-	@$(LD) $(USER_LDFLAGS) $(USER_CRT) $(USER_BUILD)/bin/$(@F).o $(APP_OBJ) $(APP_LIBS) $(USER_LIB) -o $@
+	@$(LD) $(USER_LDFLAGS) $(USER_CRT) $(USER_BUILD)/bin/$(@F).o $(APP_OBJ) $(APP_LIBS) $(USER_LIB) $(BEARSSL_LIB) -o $@
+
+# BearSSL (TLS for https), vendored unchanged under user/third_party/bearssl. Built without
+# our warning flags: it is third-party code. No OS entropy source is configured in it; tls.c
+# seeds it with RDRAND and timer jitter.
+BEARSSL_SRC := $(shell find user/third_party/bearssl/src -name '*.c')
+BEARSSL_OBJ := $(BEARSSL_SRC:user/third_party/bearssl/src/%.c=$(USER_BUILD)/bearssl/%.o)
+BEARSSL_LIB := $(USER_BUILD)/libbearssl.a
+BEARSSL_CFLAGS := $(filter-out -Wall -Wextra -g -MMD -MP,$(USER_CFLAGS)) -w -Iuser/third_party/bearssl/src
+$(USER_BUILD)/bearssl/%.o: user/third_party/bearssl/src/%.c
+	@mkdir -p $(dir $@)
+	@$(CC) $(BEARSSL_CFLAGS) -c $< -o $@
+$(BEARSSL_LIB): $(BEARSSL_OBJ)
+	@echo "  AR   $@ ($(words $^) files)"
+	@$(AR) rcs $@.new $^ && mv -f $@.new $@
 
 NOTO_DIR ?= /usr/share/fonts/noto
 MONO_FONT ?= /usr/share/fonts/TTF/DejaVuSansMono.ttf

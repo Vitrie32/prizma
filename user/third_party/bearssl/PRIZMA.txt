@@ -1,0 +1,1 @@
+Vendored from https://www.bearssl.org/git/BearSSL at commit 7bea48e (MIT, see LICENSE.txt). Only src/ and inc/ are used.
