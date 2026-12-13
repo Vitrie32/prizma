@@ -37,3 +37,18 @@ typedef struct { int first, count, visible; } Scroll;
 void scroll_by(Scroll *s, int delta);
 void scrollbar(Canvas c, Rect r, Scroll s);
 void app_icon(Canvas c, int x, int y, enum AppIcon icon);
+
+/* Context menus, drawn by the desktop. Build with menu_add, show with menu_show at a
+ * window-relative point; the choice arrives later as an event for which picked() is true. */
+typedef struct { DisplayPacket p; } Menu;
+void menu_begin(Menu *m);
+void menu_add(Menu *m, const char *id, const char *label, uint32_t flags);
+void menu_show(Window *w, Menu *m, int x, int y);
+bool picked(const GuiEvent *e, const char *id);
+bool right_clicked(const GuiEvent *e, Rect box);
+
+/* Clipboard: text up to CLIP_MAX bytes, kept by the desktop. clipboard_get asks for it; the
+ * text arrives as a D_CLIP_DATA event (see clipboard_text). */
+void clipboard_set(Window *w, const char *text, size_t len);
+void clipboard_get(Window *w);
+bool clipboard_text(const GuiEvent *e, const char **text, size_t *len);

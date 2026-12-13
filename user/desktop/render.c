@@ -140,6 +140,58 @@ static void start_menu(Canvas c) {
 Rect cursor_box(int x,int y) {
     return BOX(x-BRAND_CURSOR_HOT_X,y-BRAND_CURSOR_HOT_Y,BRAND_CURSOR_W,BRAND_CURSOR_H);
 }
+Rect ctx_item_box(int i) {
+    int y=desk.ctx.box.y+6;
+    for (int j=0;j<i;j++) y+=MENU_ROW+((desk.ctx.items[j+1].flags&MENU_SEPARATOR)?MENU_SEP:0);
+    return BOX(desk.ctx.box.x+6,y,desk.ctx.box.w-12,MENU_ROW);
+}
+static void context_menu(Canvas c) {
+    Rect m=desk.ctx.box;
+    if (!intersection(c.clip,m).w) return;
+    rounded(c,m,8,WHITE,STROKE);
+    for (uint32_t i=0;i<desk.ctx.count;i++) {
+        Rect r=ctx_item_box(i);
+        const MenuItem *it=&desk.ctx.items[i];
+        if (i && (it->flags&MENU_SEPARATOR)) fill(c,BOX(m.x+1,r.y-5,m.w-2,1),STROKE);
+        bool off=it->flags&MENU_DISABLED;
+        if ((int)i==desk.ctx.hover && !off) rounded(c,r,4,SELECTED,SELECTED);
+        label(c,BOX(r.x+12,r.y,r.w-20,r.h),BODY,off?0x8a8a8a:INK,it->label);
+    }
+}
+int switch_order(int out[WINDOW_LIMIT]) {
+    int n=0;
+    for (int i=desk.count-1;i>=0;i--) out[n++]=desk.order[i];
+    return n;
+}
+Rect switch_box(void) {
+    int ids[WINDOW_LIMIT],n=switch_order(ids);
+    int w=min_i(desk.back.w-40,max_i(1,n)*132+24);
+    return BOX((desk.back.w-w)/2,(bar_box().y-150)/2,w,150);
+}
+static void switcher(Canvas c) {
+    Rect b=switch_box();
+    if (!intersection(c.clip,b).w) return;
+    rounded(c,b,10,WHITE,STROKE);
+    int ids[WINDOW_LIMIT],n=switch_order(ids);
+    for (int i=0;i<n;i++) {
+        Rect t=BOX(b.x+12+i*132,b.y+12,124,126);
+        Client *w=&desk.clients[ids[i]];
+        if (i==desk.sw.index) { rounded(c,t,6,SELECTED,ACCENT); rounded(c,BOX(t.x+1,t.y+1,t.w-2,t.h-2),5,SELECTED,ACCENT); }
+        app_icon(c,t.x+52,t.y+30,w->icon);
+        label(clipped(c,BOX(t.x+8,t.y+70,t.w-16,40)),BOX(t.x+8,t.y+70,t.w-16,40),BODY,INK,w->title);
+    }
+}
+Rect snap_rect(int snap) {
+    int h=bar_box().y,w=desk.back.w;
+    if (snap==1) return BOX(0,0,w/2,h);
+    if (snap==2) return BOX(w-w/2,0,w/2,h);
+    return BOX(0,0,w,h);
+}
+static void outline(Canvas c,Rect r) {
+    fill(c,BOX(r.x,r.y,r.w,2),ACCENT); fill(c,BOX(r.x,r.y+r.h-2,r.w,2),ACCENT);
+    fill(c,BOX(r.x,r.y,2,r.h),ACCENT); fill(c,BOX(r.x+r.w-2,r.y,2,r.h),ACCENT);
+}
+
 static void cursor(Canvas c) {
     Rect r=cursor_box(desk.mx,desk.my);
     blit_argb(c,r.x,r.y,r.w,r.h,brand_cursor);
@@ -154,7 +206,11 @@ void paint(Rect damage) {
         if (!desk.clients[id].hidden) window_draw(c,id);
     }
     taskbar(c);
+    if (desk.snap) outline(c,snap_rect(desk.snap));
+    if (desk.resize>=0) outline(c,desk.resize_rect);
     if (desk.menu) start_menu(c);
+    if (desk.ctx.open) context_menu(c);
+    if (desk.sw.open) switcher(c);
     if (intersection(c.clip,cursor_box(desk.mx,desk.my)).w) cursor(c);
     blit(desk.screen,c.clip.x,c.clip.y,c,c.clip);
 }

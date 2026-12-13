@@ -259,7 +259,41 @@ int main(int argc,char **argv) {
             draw();
             continue;
         }
-        if (keydown(&e,PRIZMA_KEY_BACKSPACE) || invoked(&e,"up") ||
+        if (right_clicked(&e,BOX(SIDE,HEAD,win.surface.w-SIDE,list.visible*ROW))) {
+            int i=list.first+(e.p.mouse.y-HEAD)/ROW;
+            Menu m;
+            menu_begin(&m);
+            if (i<list.count) {
+                selected=i;
+                menu_add(&m,"open",entries[i].type==PRIZMA_TYPE_DIR?"Aç":"Metin düzenleyicide aç",0);
+                menu_add(&m,"rename","Yeniden adlandır",0);
+                menu_add(&m,"delete","Sil",0);
+                menu_add(&m,"copy_path","Yolu kopyala",MENU_SEPARATOR);
+                menu_add(&m,"new_folder","Yeni klasör",MENU_SEPARATOR);
+            } else {
+                selected=-1;
+                menu_add(&m,"new_folder","Yeni klasör",0);
+            }
+            menu_add(&m,"new_text","Yeni metin",0);
+            menu_add(&m,"refresh","Yenile",MENU_SEPARATOR);
+            draw();
+            menu_show(&win,&m,e.p.mouse.x,e.p.mouse.y);
+            continue;
+        }
+        if (picked(&e,"open") && selected>=0) open_item(selected);
+        else if (picked(&e,"rename")) start(RENAME);
+        else if (picked(&e,"delete")) start(CONFIRM_DELETE);
+        else if (picked(&e,"new_folder")) start(NEW_FOLDER);
+        else if (picked(&e,"new_text")) start(NEW_TEXT);
+        else if (picked(&e,"refresh")) { notice[0]=0; load(); }
+        else if (picked(&e,"copy_path") && selected>=0) {
+            char full[PRIZMA_PATH_MAX];
+            if (join(full,sizeof(full),path,entries[selected].name)) {
+                clipboard_set(&win,full,strlen(full));
+                snprintf(notice,sizeof(notice),"Yol panoya kopyalandı");
+            }
+        }
+        else if (keydown(&e,PRIZMA_KEY_BACKSPACE) || invoked(&e,"up") ||
                  (strcmp(path,"/") && clicked(&e,BOX(SIDE+12,9,70,32)))) up();
         else if (invoked(&e,"new_folder") || clicked(&e,tool(0))) start(NEW_FOLDER);
         else if (invoked(&e,"new_text") || clicked(&e,tool(1))) start(NEW_TEXT);

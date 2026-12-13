@@ -23,6 +23,15 @@ typedef struct {
     bool menu, us;
     char query[64], clock[12], date[16];
     int choice;
+    /* context menu: owner is a window slot, or -1 for the desktop's own menus */
+    struct { bool open; int owner, target, hover; Rect box; uint32_t count; MenuItem items[MENU_ITEMS]; } ctx;
+    /* Alt+Tab switcher: index into switch_order() */
+    struct { bool open; int index; } sw;
+    /* edge resize in progress (slot or -1) and its outline; snap preview while dragging */
+    int resize; Rect resize_rect;
+    int snap; /* 0 none, 1 left half, 2 right half, 3 maximize */
+    char clip[CLIP_MAX];
+    uint32_t clip_len;
 } Desktop;
 extern Desktop desk;
 extern const char *const app_titles[ICON_COUNT], *const app_paths[ICON_COUNT];
@@ -35,3 +44,8 @@ Rect control_box(Rect frame, int index);
 int menu_apps(int ids[ICON_COUNT]);
 int hovered_control(int x, int y);
 void paint(Rect damage);
+enum { MENU_ROW = 36, MENU_SEP = 9 };
+Rect ctx_item_box(int i);
+int switch_order(int out[WINDOW_LIMIT]);
+Rect switch_box(void);
+Rect snap_rect(int snap);

@@ -1,6 +1,7 @@
 #include <gui.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 void window_send(Window *w, const DisplayPacket *p) {
     int rc;
@@ -140,4 +141,45 @@ bool clicked(const GuiEvent *e, Rect r) {
 }
 bool keydown(const GuiEvent *e,int code) {
     return e->p.type == D_KEY && e->p.key.pressed && e->p.key.keycode == (unsigned)code;
+}
+
+void menu_begin(Menu *m) {
+    memset(m,0,sizeof(*m));
+    m->p.type = D_MENU;
+}
+void menu_add(Menu *m, const char *id, const char *label, uint32_t flags) {
+    if (m->p.menu.count >= MENU_ITEMS) return;
+    MenuItem *it = &m->p.menu.items[m->p.menu.count++];
+    snprintf(it->id,sizeof(it->id),"%s",id);
+    snprintf(it->label,sizeof(it->label),"%s",label);
+    it->flags = flags;
+}
+void menu_show(Window *w, Menu *m, int x, int y) {
+    if (!m->p.menu.count) return;
+    m->p.menu.x = x;
+    m->p.menu.y = y;
+    window_send(w,&m->p);
+}
+bool picked(const GuiEvent *e, const char *id) {
+    return e->p.type == D_MENU_PICK && !strcmp(e->p.id,id);
+}
+bool right_clicked(const GuiEvent *e, Rect box) {
+    return e->p.type == D_MOUSE && (e->p.mouse.changed & e->p.mouse.buttons & PRIZMA_MOUSE_RIGHT) &&
+           contains(box,e->p.mouse.x,e->p.mouse.y);
+}
+void clipboard_set(Window *w, const char *text, size_t len) {
+    static DisplayPacket p;
+    p.type = D_CLIP_SET;
+    p.clip.len = (uint32_t)min_i((int)len,CLIP_MAX);
+    memcpy(p.clip.data,text,p.clip.len);
+    window_send(w,&p);
+}
+void clipboard_get(Window *w) {
+    window_send(w,&(DisplayPacket){.type=D_CLIP_GET});
+}
+bool clipboard_text(const GuiEvent *e, const char **text, size_t *len) {
+    if (e->p.type != D_CLIP_DATA) return false;
+    *text = e->p.clip.data;
+    *len = e->p.clip.len;
+    return true;
 }

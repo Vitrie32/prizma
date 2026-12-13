@@ -10,11 +10,16 @@
 
 enum { TOP = 56, BOTTOM = 32, LINE = 24, LEFT = 20, MAX_DOC = 4 * 1024 * 1024 };
 #define KEY_S 0x1F
+#define KEY_A 0x1E
+#define KEY_C 0x2E
+#define KEY_X 0x2D
+#define KEY_V 0x2F
+#define SELECTION 0xcce4f7
 
 static Window win;
 static char path[PRIZMA_PATH_MAX];
 static char *doc;
-static size_t len, cap, cur;
+static size_t len, cap, cur, anchor; /* the selection runs between anchor and cur */
 static int first_line, first_col_px;
 static bool modified, readonly;
 static char status[128];
@@ -123,12 +128,20 @@ static bool save(void) {
     return true;
 }
 
+static bool has_selection(void) { return anchor != cur; }
+static size_t sel_start(void) { return anchor < cur ? anchor : cur; }
+static size_t sel_end(void) { return anchor < cur ? cur : anchor; }
+static void erase(size_t from, size_t to);
+
 static void insert(const char *s, size_t n) {
-    if (readonly || !reserve(len + n + 1)) return;
+    if (readonly) return;
+    if (has_selection()) erase(sel_start(), sel_end());
+    if (!reserve(len + n + 1)) return;
     memmove(doc + cur + n, doc + cur, len - cur);
     memcpy(doc + cur, s, n);
     len += n;
     cur += n;
+    anchor = cur;
     if (!modified) { modified = true; set_title(); }
     status[0] = 0;
 }
@@ -137,7 +150,7 @@ static void erase(size_t from, size_t to) {
     if (readonly || from >= to) return;
     memmove(doc + from, doc + to, len - to);
     len -= to - from;
-    cur = from;
+    cur = anchor = from;
     if (!modified) { modified = true; set_title(); }
     status[0] = 0;
 }
@@ -169,7 +182,13 @@ static void draw(void) {
     for (int row = 0; row < vis && pos <= len; row++) {
         int line = first_line + row, y = TOP + 6 + row * LINE, x = LEFT - first_col_px;
         size_t end = line_end(pos);
-        if (line == cur_line && !readonly) fill(body, BOX(0, y, c.w, LINE), 0xf3f7fb);
+        if (line == cur_line && !readonly && !has_selection()) fill(body, BOX(0, y, c.w, LINE), 0xf3f7fb);
+        if (has_selection() && sel_start() <= end && sel_end() >= pos) {
+            size_t a = sel_start() > pos ? sel_start() : pos, b = sel_end() < end ? sel_end() : end;
+            int sx = LEFT - first_col_px + width_of(pos, a), sw = width_of(a, b);
+            if (sel_end() > end) sw += text_width(MONO, " "); /* the line break is part of the selection */
+            fill(body, BOX(sx, y + 2, sw, LINE - 4), SELECTION);
+        }
         const char *p = doc + pos;
         while (p < doc + end) {
             uint32_t cp = utf8_next(&p);
@@ -197,9 +216,26 @@ static void draw(void) {
     window_present(&win, c.clip);
 }
 
+static void copy_selection(bool cut) {
+    if (!has_selection()) return;
+    clipboard_set(&win, doc + sel_start(), sel_end() - sel_start());
+    if (cut) erase(sel_start(), sel_end());
+}
+
 static void key(const struct prizma_input_event *k) {
     if (!k->pressed) return;
-    bool ctrl = k->modifiers & PRIZMA_MOD_CTRL;
+    bool ctrl = k->modifiers & PRIZMA_MOD_CTRL, shift = k->modifiers & PRIZMA_MOD_SHIFT;
+    bool moving = k->keycode == PRIZMA_KEY_LEFT || k->keycode == PRIZMA_KEY_RIGHT || k->keycode == PRIZMA_KEY_UP ||
+                  k->keycode == PRIZMA_KEY_DOWN || k->keycode == PRIZMA_KEY_HOME || k->keycode == PRIZMA_KEY_END;
+    if (ctrl && k->keycode == KEY_A) { anchor = 0; cur = len; keep_cursor_visible(); return; }
+    if (ctrl && k->keycode == KEY_C) { copy_selection(false); return; }
+    if (ctrl && k->keycode == KEY_X) { copy_selection(true); keep_cursor_visible(); return; }
+    if (ctrl && k->keycode == KEY_V) { if (!readonly) clipboard_get(&win); return; }
+    if (has_selection() && (k->keycode == PRIZMA_KEY_BACKSPACE || k->keycode == PRIZMA_KEY_DELETE)) {
+        erase(sel_start(), sel_end());
+        keep_cursor_visible();
+        return;
+    }
     switch (k->keycode) {
     case PRIZMA_KEY_LEFT: cur = prev_char(cur); break;
     case PRIZMA_KEY_RIGHT: cur = next_char(cur); break;
@@ -220,6 +256,7 @@ static void key(const struct prizma_input_event *k) {
         if (!ctrl && (unsigned char)k->text[0] >= 32) insert(k->text, strlen(k->text));
         else return;
     }
+    if (moving && !shift) anchor = cur;
     keep_cursor_visible();
 }
 
@@ -252,9 +289,34 @@ int main(int argc, char **argv) {
         else if (invoked(&e, "top")) { cur = 0; keep_cursor_visible(); }
         else if (e.p.type == D_MOUSE && e.p.mouse.wheel) {
             first_line = clamp_i(first_line - 3 * e.p.mouse.wheel, 0, max_i(0, line_of(len)));
-        } else if (clicked(&e, BOX(0, TOP, win.surface.w, win.surface.h - TOP - BOTTOM))) {
+        } else if (right_clicked(&e, BOX(0, TOP, win.surface.w, win.surface.h - TOP - BOTTOM))) {
+            Menu m;
+            menu_begin(&m);
+            uint32_t no_sel = has_selection() ? 0 : MENU_DISABLED, ro = readonly ? MENU_DISABLED : 0;
+            menu_add(&m, "cut", "Kes", no_sel | ro);
+            menu_add(&m, "copy", "Kopyala", no_sel);
+            menu_add(&m, "paste", "Yapıştır", ro);
+            menu_add(&m, "all", "Tümünü seç", MENU_SEPARATOR);
+            menu_add(&m, "save", "Kaydet", MENU_SEPARATOR | ro);
+            menu_show(&win, &m, e.p.mouse.x, e.p.mouse.y);
+            continue;
+        } else if (picked(&e, "cut")) copy_selection(true);
+        else if (picked(&e, "copy")) { copy_selection(false); continue; }
+        else if (picked(&e, "paste")) { if (!readonly) clipboard_get(&win); continue; }
+        else if (picked(&e, "all")) { anchor = 0; cur = len; }
+        else if (picked(&e, "save")) save();
+        else if (e.p.type == D_CLIP_DATA) {
+            const char *text;
+            size_t n;
+            if (clipboard_text(&e, &text, &n) && n && !readonly) insert(text, n);
+            keep_cursor_visible();
+        } else if (e.p.type == D_MOUSE && (e.p.mouse.buttons & 1) &&
+                   contains(BOX(0, TOP - LINE, win.surface.w, win.surface.h - TOP - BOTTOM + 2 * LINE), e.p.mouse.x, e.p.mouse.y)) {
             int line = clamp_i(first_line + (e.p.mouse.y - TOP - 6) / LINE, 0, line_of(len));
             cur = pos_at(line, e.p.mouse.x - LEFT + first_col_px);
+            /* A fresh press starts a new selection; moving with the button held extends it. */
+            if (e.p.mouse.changed & 1) anchor = cur;
+            keep_cursor_visible();
         } else continue;
         draw();
     }

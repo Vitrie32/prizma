@@ -6,8 +6,17 @@
 enum DisplayType {
     D_CREATE = 0x50330001, D_TITLE, D_DAMAGE, D_DESTROY, D_ACTION, D_LAYOUT_SET,
     D_OPEN_FILE, D_READY, D_REJECT, D_ACK, D_RESIZE, D_CLOSE, D_FOCUS, D_BLUR,
-    D_KEY, D_MOUSE, D_INVOKE, D_LAYOUT
+    D_KEY, D_MOUSE, D_INVOKE, D_LAYOUT,
+    /* v0.5 */
+    D_MENU,       /* client -> server: show a context menu (window coordinates) */
+    D_MENU_PICK,  /* server -> client: the chosen item's id */
+    D_CLIP_SET,   /* client -> server: put text on the clipboard */
+    D_CLIP_GET,   /* client -> server: ask for the clipboard; answered with D_CLIP_DATA */
+    D_CLIP_DATA   /* server -> client: clipboard text */
 };
+enum { MENU_ITEMS = 12, CLIP_MAX = 3800 };
+enum { MENU_SEPARATOR = 1, MENU_DISABLED = 2 }; /* item flags; a separator is drawn above the item */
+typedef struct { char id[24], label[40]; uint32_t flags; } MenuItem;
 enum AppIcon { ICON_TERMINAL, ICON_FILES, ICON_EDITOR, ICON_MONITOR, ICON_SETTINGS, ICON_COUNT };
 enum { TILE = 32, MAX_WIDTH = 4096, MAX_HEIGHT = 2160, MAX_ACTIONS = 16 };
 typedef struct {
@@ -22,6 +31,8 @@ typedef struct {
         struct prizma_input_event key;
         struct { int32_t x, y, wheel; uint32_t buttons, changed; } mouse;
         uint32_t value;
+        struct { int32_t x, y; uint32_t count; MenuItem items[MENU_ITEMS]; } menu;
+        struct { uint32_t len; char data[CLIP_MAX]; } clip;
     };
 } DisplayPacket;
 

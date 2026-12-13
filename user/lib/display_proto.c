@@ -14,7 +14,10 @@ size_t display_size(uint32_t type) {
     case D_LAYOUT_SET: case D_LAYOUT: case D_ACK: return WIRE(value);
     case D_KEY: return WIRE(key);
     case D_MOUSE: return WIRE(mouse);
-    case D_INVOKE: return WIRE(id);
+    case D_INVOKE: case D_MENU_PICK: return WIRE(id);
+    case D_MENU: return WIRE(menu);
+    case D_CLIP_SET: case D_CLIP_DATA: return WIRE(clip);
+    case D_CLIP_GET: return 4;
     case D_FOCUS: case D_BLUR: case D_CLOSE: case D_DESTROY: case D_REJECT: return 4;
     default: return 0;
     }
@@ -35,7 +38,14 @@ bool display_decode(const struct prizma_msg *raw, DisplayPacket *p) {
     case D_TITLE: return terminated(p->title,sizeof(p->title));
     case D_ACTION: return p->action.id[0] && p->action.label[0] &&
         terminated(p->action.id,sizeof(p->action.id)) && terminated(p->action.label,sizeof(p->action.label));
-    case D_INVOKE: return terminated(p->id,sizeof(p->id));
+    case D_INVOKE: case D_MENU_PICK: return terminated(p->id,sizeof(p->id));
+    case D_MENU:
+        if (!p->menu.count || p->menu.count > MENU_ITEMS) return false;
+        for (uint32_t i = 0; i < p->menu.count; i++)
+            if (!p->menu.items[i].id[0] || !terminated(p->menu.items[i].id,sizeof(p->menu.items[i].id)) ||
+                !terminated(p->menu.items[i].label,sizeof(p->menu.items[i].label))) return false;
+        return true;
+    case D_CLIP_SET: case D_CLIP_DATA: return p->clip.len <= CLIP_MAX;
     case D_OPEN_FILE: return p->path[0] == '/' && terminated(p->path,sizeof(p->path));
     case D_KEY: return terminated(p->key.text,sizeof(p->key.text));
     case D_LAYOUT_SET: case D_LAYOUT: return p->value <= 1;

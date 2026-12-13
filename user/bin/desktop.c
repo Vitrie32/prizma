@@ -181,6 +181,85 @@ static void layout(bool us) {
         notify(i,(DisplayPacket){.type=D_LAYOUT,.value=us});
     paint(bar_box());
 }
+/* Places a window in half of the screen (1 left, 2 right). Maximize handles the whole screen. */
+static void snap(int slot,int side) {
+    if (slot<0) return;
+    Client *w=&desk.clients[slot];
+    if (w->maximized) maximize(slot);
+    Rect old=w->frame,target=snap_rect(side);
+    if (!set_frame(slot,target)) return;
+    w->restore=old;
+    configure(slot,D_RESIZE);
+    paint(old); paint(target);
+}
+
+/* ---- context menus ---- */
+enum { CTX_DESKTOP, CTX_TITLE, CTX_TASK };
+static void ctx_close(void) {
+    if (!desk.ctx.open) return;
+    desk.ctx.open=false;
+    paint(desk.ctx.box);
+}
+static void ctx_open(int owner,int target,int x,int y,uint32_t count,const MenuItem *items) {
+    ctx_close();
+    desk.ctx.owner=owner; desk.ctx.target=target; desk.ctx.hover=-1;
+    desk.ctx.count=min_i(count,MENU_ITEMS);
+    memcpy(desk.ctx.items,items,desk.ctx.count*sizeof(MenuItem));
+    int w=200,h=12;
+    for (uint32_t i=0;i<desk.ctx.count;i++) {
+        desk.ctx.items[i].id[sizeof(items->id)-1]=desk.ctx.items[i].label[sizeof(items->label)-1]=0;
+        w=max_i(w,text_width(BODY,desk.ctx.items[i].label)+48);
+        h+=MENU_ROW+(i && (desk.ctx.items[i].flags&MENU_SEPARATOR)?MENU_SEP:0);
+    }
+    x=clamp_i(x,0,desk.back.w-w);
+    y=clamp_i(y,0,max_i(0,bar_box().y-h));
+    desk.ctx.box=BOX(x,y,w,h);
+    desk.ctx.open=true;
+    paint(desk.ctx.box);
+}
+static void ctx_server(int kind,int target,int x,int y) {
+    MenuItem items[6];
+    int n=0;
+    #define ITEM(i,l,f) do { snprintf(items[n].id,sizeof(items[n].id),"%s",i); \
+        snprintf(items[n].label,sizeof(items[n].label),"%s",l); items[n++].flags=(f); } while (0)
+    if (kind==CTX_DESKTOP) {
+        ITEM("app0","Terminal",0); ITEM("app1","Dosyalar",0); ITEM("app2","Metin düzenleyici",0);
+        ITEM("app4","Ayarlar",MENU_SEPARATOR);
+    } else {
+        Client *w=&desk.clients[target];
+        if (kind==CTX_TASK) ITEM(w->hidden?"show":"min",w->hidden?"Göster":"Küçült",0);
+        else ITEM("min","Küçült",0);
+        ITEM("max",w->maximized?"Önceki boyut":"Büyüt",0);
+        ITEM("left","Sola yasla",0); ITEM("right","Sağa yasla",0);
+        ITEM("close","Kapat",MENU_SEPARATOR);
+    }
+    #undef ITEM
+    ctx_open(-1,target,x,y,n,items);
+}
+static void ctx_pick(int i) {
+    const MenuItem *it=&desk.ctx.items[i];
+    if (it->flags&MENU_DISABLED) return;
+    char id[24];
+    memcpy(id,it->id,sizeof(id));
+    int owner=desk.ctx.owner,t=desk.ctx.target;
+    ctx_close();
+    if (owner>=0) {
+        DisplayPacket p={.type=D_MENU_PICK};
+        memcpy(p.id,id,sizeof(id));
+        notify(owner,p);
+        return;
+    }
+    if (!strncmp(id,"app",3)) { launch(id[3]-'0',NULL); return; }
+    if (t<0 || !desk.clients[t].pid) return;
+    Client *w=&desk.clients[t];
+    if (!strcmp(id,"min")) { w->hidden=true; focus_visible(); paint(w->frame); }
+    else if (!strcmp(id,"show")) focus(t);
+    else if (!strcmp(id,"max")) maximize(t);
+    else if (!strcmp(id,"left")) snap(t,1);
+    else if (!strcmp(id,"right")) snap(t,2);
+    else if (!strcmp(id,"close")) close_request(t);
+}
+
 static void message(int pid,const DisplayPacket *p) {
     int slot=slot_for(pid);
     if (slot<0) {
@@ -224,6 +303,22 @@ static void message(int pid,const DisplayPacket *p) {
     }
     case D_LAYOUT_SET: layout(p->value); break;
     case D_OPEN_FILE: launch(ICON_EDITOR,p->path); break;
+    case D_MENU:
+        if (desk.active==slot && !w->hidden)
+            ctx_open(slot,slot,w->frame.x+1+p->menu.x,w->frame.y+CAPTION+p->menu.y,p->menu.count,p->menu.items);
+        break;
+    case D_CLIP_SET:
+        desk.clip_len=min_i(p->clip.len,CLIP_MAX);
+        memcpy(desk.clip,p->clip.data,desk.clip_len);
+        break;
+    case D_CLIP_GET: {
+        static DisplayPacket reply;
+        reply.type=D_CLIP_DATA;
+        reply.clip.len=desk.clip_len;
+        memcpy(reply.clip.data,desk.clip,desk.clip_len);
+        notify(slot,reply);
+        break;
+    }
     default: break;
     }
 }
@@ -231,10 +326,50 @@ static void menu(bool open) {
     desk.menu=open; desk.choice=0; desk.query[0]=0;
     paint(menu_box());
 }
+static bool win_used;
+static void switch_paint(void) { paint(switch_box()); }
 static void key(const struct prizma_input_event *e) {
     if (e->keycode==PRIZMA_KEY_LWIN) {
-        if (e->pressed && !win_down) menu(!desk.menu);
+        if (e->pressed && !win_down) win_used=false;
+        /* Like other systems, the start menu opens when the key comes up without a combination. */
+        if (!e->pressed && win_down && !win_used) menu(!desk.menu);
         win_down=e->pressed;
+        return;
+    }
+    if (win_down && e->pressed) {
+        win_used=true;
+        int a=desk.active;
+        if (e->keycode==PRIZMA_KEY_LEFT) snap(a,1);
+        else if (e->keycode==PRIZMA_KEY_RIGHT) snap(a,2);
+        else if (e->keycode==PRIZMA_KEY_UP && a>=0 && !desk.clients[a].maximized) maximize(a);
+        else if (e->keycode==PRIZMA_KEY_DOWN && a>=0) {
+            if (desk.clients[a].maximized) maximize(a);
+            else { desk.clients[a].hidden=true; focus_visible(); paint(desk.clients[a].frame); }
+        }
+        return;
+    }
+    if (e->keycode==PRIZMA_KEY_TAB && (e->modifiers&PRIZMA_MOD_ALT)) {
+        if (!e->pressed || !desk.count) return;
+        int ids[WINDOW_LIMIT],n=switch_order(ids);
+        if (!desk.sw.open) { desk.sw.open=true; desk.sw.index=n>1?1:0; }
+        else desk.sw.index=(desk.sw.index+((e->modifiers&PRIZMA_MOD_SHIFT)?n-1:1))%n;
+        switch_paint();
+        return;
+    }
+    if (desk.sw.open && e->keycode==0x38 && !e->pressed) {
+        int ids[WINDOW_LIMIT],n=switch_order(ids);
+        Rect b=switch_box();
+        desk.sw.open=false;
+        paint(b);
+        if (desk.sw.index<n) focus(ids[desk.sw.index]);
+        return;
+    }
+    if (desk.ctx.open && e->pressed) {
+        int n=(int)desk.ctx.count;
+        if (e->keycode==PRIZMA_KEY_ESC) ctx_close();
+        else if (e->keycode==PRIZMA_KEY_DOWN) { desk.ctx.hover=(desk.ctx.hover+1)%n; paint(desk.ctx.box); }
+        else if (e->keycode==PRIZMA_KEY_UP) { desk.ctx.hover=(desk.ctx.hover+n-1)%n; paint(desk.ctx.box); }
+        else if (e->keycode==PRIZMA_KEY_ENTER && desk.ctx.hover>=0) ctx_pick(desk.ctx.hover);
         return;
     }
     if (e->keycode==PRIZMA_KEY_F4 && (e->modifiers&PRIZMA_MOD_ALT)) {
@@ -302,14 +437,70 @@ static void mouse(const struct prizma_input_event *e) {
         if (ctl>=0) paint(control_box(desk.clients[ctl/3].frame,ctl%3));
     }
     if (x!=ox || y!=oy) { paint(cursor_box(ox,oy)); paint(cursor_box(x,y)); }
+    bool rdown=changed&e->buttons&PRIZMA_MOUSE_RIGHT;
+    if (desk.ctx.open) {
+        Rect m=desk.ctx.box;
+        if (contains(m,x,y)) {
+            int hover=-1;
+            for (uint32_t i=0;i<desk.ctx.count;i++) if (contains(ctx_item_box(i),x,y)) hover=i;
+            if (hover!=desk.ctx.hover) { desk.ctx.hover=hover; paint(m); }
+            if ((down || rdown) && hover>=0) ctx_pick(hover);
+            return;
+        }
+        if (!down && !rdown) return;
+        ctx_close();
+        if (!rdown) return; /* a left click outside only closes the menu */
+    }
+    if (desk.resize>=0) {
+        Client *w=&desk.clients[desk.resize];
+        Rect old=desk.resize_rect,r=w->frame;
+        if (desk.grab_x) r.w=clamp_i(x-r.x+desk.grab_x,320,desk.back.w-r.x);
+        if (desk.grab_y) r.h=clamp_i(y-r.y+desk.grab_y,180,bar_box().y-r.y);
+        if (r.w!=old.w || r.h!=old.h) { desk.resize_rect=r; paint(old); paint(r); }
+        if (!(e->buttons&1)) {
+            int slot=desk.resize;
+            desk.resize=-1;
+            Rect before=w->frame;
+            if ((r.w!=before.w || r.h!=before.h) && set_frame(slot,r)) configure(slot,D_RESIZE);
+            paint(before); paint(r); paint(old);
+        }
+        return;
+    }
     if (desk.drag>=0) {
         Client *w=&desk.clients[desk.drag];
         Rect old=w->frame;
         w->frame.x=clamp_i(x-desk.grab_x,0,desk.back.w-old.w);
         w->frame.y=clamp_i(y-desk.grab_y,0,bar_box().y-old.h);
         if (old.x!=w->frame.x || old.y!=w->frame.y) { paint(old); paint(w->frame); }
-        if (!(e->buttons&1)) desk.drag=-1;
+        /* Dragging against a screen edge offers to fill that half (or the whole screen at the top). */
+        int s=x<=0?1:x>=desk.back.w-1?2:y<=0?3:0;
+        if (s!=desk.snap) {
+            if (desk.snap) paint(snap_rect(desk.snap));
+            desk.snap=s;
+            if (s) paint(snap_rect(s));
+        }
+        if (!(e->buttons&1)) {
+            int slot=desk.drag;
+            desk.drag=-1;
+            if (desk.snap) {
+                int side=desk.snap;
+                paint(snap_rect(side));
+                desk.snap=0;
+                if (side==3) maximize(slot); else snap(slot,side);
+            }
+        }
         return;
+    }
+    if (rdown && desk.capture<0) {
+        if (desk.menu) menu(false);
+        if (contains(bar_box(),x,y)) {
+            for (int i=0;i<WINDOW_LIMIT;i++) if (desk.clients[i].pid && contains(task_box(i),x,y))
+                ctx_server(CTX_TASK,i,x,bar_box().y-4-0);
+            return;
+        }
+        int s=hit(x,y);
+        if (s<0) { ctx_server(CTX_DESKTOP,-1,x,y); return; }
+        if (y<desk.clients[s].frame.y+CAPTION) { focus(s); ctx_server(CTX_TITLE,s,x,y); return; }
     }
     if (desk.capture<0 && contains(bar_box(),x,y)) {
         if (!down) return;
@@ -345,6 +536,13 @@ static void mouse(const struct prizma_input_event *e) {
     Client *w=&desk.clients[slot];
     Rect f=w->frame;
     if (down) focus(slot);
+    if (down && desk.capture<0 && !w->maximized && (x>=f.x+f.w-8 || y>=f.y+f.h-8)) {
+        desk.resize=slot;
+        desk.resize_rect=f;
+        desk.grab_x=x>=f.x+f.w-8 ? f.x+f.w-x : 0;  /* reused: distance to the edge being dragged */
+        desk.grab_y=y>=f.y+f.h-8 ? f.y+f.h-y : 0;
+        return;
+    }
     if (desk.capture<0 && y<f.y+CAPTION) {
         if (!down) return;
         if (contains(control_box(f,0),x,y)) { w->hidden=true; focus_visible(); paint(f); }
@@ -440,7 +638,7 @@ int main(void) {
     desk.back=canvas(malloc((size_t)fb.width*fb.height*4),fb.width,fb.height,fb.width);
     if (!desk.back.pixels || service_register("display")<0 || set_layout("tr")<0) return 1;
     if (saved_layout_us() && !set_layout("us")) desk.us=true;
-    desk.active=desk.drag=desk.capture=-1;
+    desk.active=desk.drag=desk.capture=desk.resize=-1;
     desk.mx=fb.width/2; desk.my=fb.height/2;
     paint(desk.back.clip);
     for (;;) {
