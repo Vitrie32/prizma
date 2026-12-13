@@ -6,6 +6,7 @@
 #include <prizma/mm.h>
 #include <prizma/shell.h>
 #include <prizma/version.h>
+#include <prizma/vfs.h>
 
 void boot_check(void);
 void kmain(void);
@@ -41,6 +42,7 @@ void kmain(void) {
     LOG_OK("Paging: kernel page tables active (W^X, NX)");
     heap_init();
     LOG_OK("Kernel heap at 0x%lx", HEAP_BASE);
+    vfs_init();
     pic_init();
     pit_init();
     keyboard_init();
