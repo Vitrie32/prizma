@@ -56,6 +56,10 @@ GUI_LIB := $(USER_BUILD)/libgui.a
 DESKTOP_RENDER := $(USER_BUILD)/desktop/render.o
 USER_CRT := $(USER_BUILD)/lib/crt0.o
 USER_LIB := $(USER_BUILD)/libc.a
+# Defined before the link rules below: prerequisites are expanded when a rule is read.
+BEARSSL_SRC := $(shell find user/third_party/bearssl/src -name '*.c')
+BEARSSL_OBJ := $(BEARSSL_SRC:user/third_party/bearssl/src/%.c=$(USER_BUILD)/bearssl/%.o)
+BEARSSL_LIB := $(USER_BUILD)/libbearssl.a
 ROOT_INPUTS := $(shell find user/root)
 
 # The persistent disk lives next to the sources (not in build/) so `make clean` keeps your files.
@@ -134,9 +138,6 @@ $(USER_BINS): $(USER_BUILD)/bin/%: $(USER_BUILD)/bin/%.o $(USER_CRT) $(USER_LIB)
 # BearSSL (TLS for https), vendored unchanged under user/third_party/bearssl. Built without
 # our warning flags: it is third-party code. No OS entropy source is configured in it; tls.c
 # seeds it with RDRAND and timer jitter.
-BEARSSL_SRC := $(shell find user/third_party/bearssl/src -name '*.c')
-BEARSSL_OBJ := $(BEARSSL_SRC:user/third_party/bearssl/src/%.c=$(USER_BUILD)/bearssl/%.o)
-BEARSSL_LIB := $(USER_BUILD)/libbearssl.a
 BEARSSL_CFLAGS := $(filter-out -Wall -Wextra -g -MMD -MP,$(USER_CFLAGS)) -w -Iuser/third_party/bearssl/src
 $(USER_BUILD)/bearssl/%.o: user/third_party/bearssl/src/%.c
 	@mkdir -p $(dir $@)
