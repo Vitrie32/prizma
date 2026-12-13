@@ -1,2 +1,15 @@
-Prizma boots with this read-only filesystem in memory.
-Type help at the shell to list commands, or cat /etc/motd to read the greeting.
+Prizma'ya hoş geldiniz!
+
+Prizma, Türkçe bir masaüstüne sahip küçük bir işletim sistemidir.
+
+Başlamak için
+Sol alttaki Prizma düğmesine tıklayın veya Windows tuşuna basın.
+Aradığınız uygulamanın adını yazarak listeyi daraltabilirsiniz.
+
+Dosyalar
+Bir klasörü ya da metin dosyasını açmak için çift tıklayın.
+Bir üst klasöre dönmek için Geri tuşunu kullanın.
+
+Terminal
+Komutları listelemek için help yazın. Çalışan süreçleri ps ile,
+bellek kullanımını mem ile görebilirsiniz.

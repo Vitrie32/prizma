@@ -14,6 +14,19 @@ A hobby operating system written from scratch for x86_64, in C. Boots with
 
 ## Status
 
+**v0.3.0 "Ametist"**: the graphical desktop.
+
+- Desktop shell in user space: full-width taskbar, start menu with search (Windows key), clock,
+  TR/US keyboard switch; windows can be moved, focused, minimized, maximized and closed (Alt+F4)
+- Apps: Terminal (runs `sh` over pipes), Dosyalar (files), Metin görüntüleyici, Sistem izleyici
+  (processes, can end one), Ayarlar (keyboard layout, about)
+- Antialiased Noto Sans and DejaVu Sans Mono text with Turkish letters, rendered into a font atlas at build time
+- Display protocol over kernel messages and shared memory; every app also declares named actions
+  (`docs/display-protocol.md`), the base for driving apps programmatically
+- Kernel: PS/2 mouse, key events, display ownership, shared memory, mailboxes, pipes, kill,
+  RTC clock, FPU/SSE state per thread
+- `make screens` renders the desktop and every app on the host into PNGs for quick visual checks
+
 **v0.2.0 "Kuvars"**: processes and user mode.
 
 - Preemptive round-robin scheduler with kernel threads, sleep and wait queues
@@ -70,9 +83,9 @@ tools/psf2c.py      Converts a PSF console font into the C glyph table
 
 The end goal is a graphical desktop OS: windows, a taskbar, apps, mouse and keyboard.
 
-- v0.3: IPC with typed messages (the base for agent-native apps), writable file systems, FPU/SSE state per thread, graphics layer and PS/2 mouse
-- v0.4: Window server and compositor in user space, first desktop shell (taskbar, windows, cursor)
-- v0.5: Apps: terminal, file manager, settings; a small C library for them
+- v0.4: Writable file system (RAM disk first, then a real disk), text editor, saving settings
+- v0.5: Agent interface: an outside agent can list and invoke every app's actions; USB tablet input
+- Later: storage drivers, networking, SMP, audio
 - Later: storage (AHCI/NVMe) and file systems, USB input, networking, SMP
 
 ## License

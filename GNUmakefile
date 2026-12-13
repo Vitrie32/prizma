@@ -37,18 +37,25 @@ OBJ  := $(CSRC:%.c=$(BUILD)/%.c.o) $(SSRC:%.S=$(BUILD)/%.S.o)
 
 USER_BUILD := $(BUILD)/user
 USER_CFLAGS := --target=x86_64-unknown-none-elf -std=gnu11 -ffreestanding \
-    -fno-stack-protector -fno-pic -fno-pie -mno-sse -mno-sse2 -mno-mmx -mno-80387 \
+    -fno-stack-protector -fno-pic -fno-pie -mno-mmx -mno-80387 \
     -O2 -g -Wall -Wextra -Werror=implicit-function-declaration -ffunction-sections -fdata-sections \
     -Iuser/include -Ikernel/include -MMD -MP
 USER_LDFLAGS := -m elf_x86_64 -static -nostdlib -z max-page-size=0x1000 --gc-sections -T user/user.ld
-USER_PROGRAMS := init sh ls cat echo ps mem uptime hello utest crash
+GUI_PROGRAMS := desktop terminal files viewer monitor settings
+USER_PROGRAMS := init sh ls cat echo ps mem uptime hello utest crash $(GUI_PROGRAMS)
+GUI_BINS := $(addprefix $(USER_BUILD)/bin/,$(GUI_PROGRAMS))
 USER_BINS := $(addprefix $(USER_BUILD)/bin/,$(USER_PROGRAMS))
 USER_LIBOBJ := $(addprefix $(USER_BUILD)/lib/,syscall.o malloc.o stdio.o string.o printf.o)
+GFX_OBJ := $(addprefix $(USER_BUILD)/lib/,gfx.o font.o)
+GUI_OBJ := $(addprefix $(USER_BUILD)/lib/,display_proto.o gui.o widgets.o)
+GFX_LIB := $(USER_BUILD)/libgfx.a
+GUI_LIB := $(USER_BUILD)/libgui.a
+DESKTOP_RENDER := $(USER_BUILD)/desktop/render.o
 USER_CRT := $(USER_BUILD)/lib/crt0.o
 USER_LIB := $(USER_BUILD)/libc.a
 ROOT_INPUTS := $(shell find user/root)
 
-QEMUFLAGS := -M q35 -m 256M -no-reboot -serial stdio
+QEMUFLAGS := -M q35 -m 256M -no-reboot -serial stdio -rtc base=localtime $(if $(wildcard /dev/kvm),-accel kvm -cpu host,)
 
 .PHONY: all kernel run run-uefi test clean distclean
 all: $(ISO)
@@ -83,19 +90,43 @@ $(USER_CRT): user/lib/crt0.S GNUmakefile
 	@echo "  AS   $<"
 	@$(CC) $(ASFLAGS) -c $< -o $@
 
+$(GFX_LIB): $(GFX_OBJ)
+$(GUI_LIB): $(GUI_OBJ)
 $(USER_LIB): $(USER_LIBOBJ)
+$(USER_LIB) $(GFX_LIB) $(GUI_LIB):
 	@echo "  AR   $@"
+	@rm -f $@
 	@$(AR) rcs $@ $^
 
+$(GUI_BINS): private APP_LIBS := $(GUI_LIB) $(GFX_LIB)
+$(GUI_BINS): $(GUI_LIB) $(GFX_LIB)
+$(USER_BUILD)/bin/desktop: private APP_OBJ := $(DESKTOP_RENDER)
+$(USER_BUILD)/bin/desktop: $(DESKTOP_RENDER)
 $(USER_BINS): $(USER_BUILD)/bin/%: $(USER_BUILD)/bin/%.o $(USER_CRT) $(USER_LIB) user/user.ld
 	@echo "  LD   $@"
-	@$(LD) $(USER_LDFLAGS) $(USER_CRT) $< $(USER_LIB) -o $@
+	@$(LD) $(USER_LDFLAGS) $(USER_CRT) $(USER_BUILD)/bin/$(@F).o $(APP_OBJ) $(APP_LIBS) $(USER_LIB) -o $@
 
-$(INITRD): $(USER_BINS) $(ROOT_INPUTS) GNUmakefile
+NOTO_DIR ?= /usr/share/fonts/noto
+MONO_FONT ?= /usr/share/fonts/TTF/DejaVuSansMono.ttf
+FONT_INPUTS := $(addprefix $(NOTO_DIR)/NotoSans-,Regular.ttf Medium.ttf Bold.ttf) $(MONO_FONT)
+FONT_ATLAS := $(BUILD)/fonts/ui.pzf
+
+FONT_SNAPSHOT := user/root/fonts/ui.pzf
+FONT_LICENSES := docs/Noto-OFL.txt docs/DejaVu-LICENSE
+
+$(FONT_ATLAS): tools/mkfont.py $(wildcard $(FONT_INPUTS)) $(FONT_SNAPSHOT)
+	@mkdir -p $(dir $@)
+	@if test "$(words $(wildcard $(FONT_INPUTS)))" = 4 && python3 -c 'from PIL import ImageFont' 2>/dev/null; then \
+		python3 $< $@ --noto "$(NOTO_DIR)" --mono "$(MONO_FONT)"; \
+	else cp $(FONT_SNAPSHOT) $@; fi
+
+$(INITRD): $(FONT_ATLAS) $(FONT_LICENSES) $(USER_BINS) $(ROOT_INPUTS) GNUmakefile
 	@echo "  TAR  $@"
 	@rm -rf $(BUILD)/initrd
 	@mkdir -p $(BUILD)/initrd/bin
 	@cp -R user/root/. $(BUILD)/initrd/
+	@mkdir -p $(BUILD)/initrd/fonts
+	@cp $(FONT_ATLAS) $(FONT_LICENSES) $(BUILD)/initrd/fonts/
 	@cp $(USER_BINS) $(BUILD)/initrd/bin/
 	@llvm-strip --strip-all $(BUILD)/initrd/bin/*  # debug info stays in build/user/bin
 	@LC_ALL=C tar --format=ustar --sort=name --owner=0 --group=0 --numeric-owner \
@@ -148,4 +179,6 @@ distclean: clean
 	rm -rf limine
 
 -include $(OBJ:.o=.d)
--include $(USER_BINS:%=%.d) $(USER_LIBOBJ:.o=.d) $(USER_CRT:.o=.d)
+-include $(USER_BINS:%=%.d) $(USER_LIBOBJ:.o=.d) $(GFX_OBJ:.o=.d) $(GUI_OBJ:.o=.d) $(DESKTOP_RENDER:.o=.d) $(USER_CRT:.o=.d)
+
+include tools/hostgui/host.mk

@@ -32,8 +32,10 @@ static inline uint64_t rdmsr(uint32_t msr) {
 
 void syscall_init(void) {
     wrmsr(MSR_EFER, rdmsr(MSR_EFER) | 1);  /* SCE */
-    /* SYSCALL loads CS=0x08, SS=0x10. SYSRET (64-bit) loads CS=0x10+16=0x20, SS=0x10+8=0x18, RPL 3. */
-    wrmsr(MSR_STAR, ((uint64_t)0x10 << 48) | ((uint64_t)GDT_KERNEL_CODE << 32));
+    /* SYSCALL loads CS=0x08, SS=0x10. SYSRET (64-bit) loads CS=base+16, SS=base+8. The base carries
+     * RPL 3 itself (0x13): AMD CPUs copy it into SS as is, so 0x10 would leave user SS at RPL 0
+     * and the next iretq to user mode faults. */
+    wrmsr(MSR_STAR, ((uint64_t)(0x10 | 3) << 48) | ((uint64_t)GDT_KERNEL_CODE << 32));
     wrmsr(MSR_LSTAR, (uint64_t)syscall_entry);
     wrmsr(MSR_FMASK, 0x700);               /* clear TF, IF, DF on entry */
 }

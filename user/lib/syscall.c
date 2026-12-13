@@ -1,9 +1,15 @@
 #include <prizma.h>
 
+#ifdef PRIZMA_HOST
+extern int64_t host_syscall(int64_t number, uintptr_t a, uintptr_t b, uintptr_t c);
+#define syscall3 host_syscall
+#else
 static inline int64_t syscall3(int64_t number, uintptr_t a, uintptr_t b, uintptr_t c) {
     __asm__ volatile("syscall" : "+a"(number) : "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory", "cc");
     return number;
 }
+
+#endif
 
 _Noreturn void exit(int code) {
     syscall3(SYS_EXIT, code, 0, 0);
@@ -45,3 +51,23 @@ int sysinfo(struct prizma_sysinfo *out) { return syscall3(SYS_SYSINFO, (uintptr_
 int64_t proclist(struct prizma_procinfo *out, uint64_t max) {
     return syscall3(SYS_PROCLIST, (uintptr_t)out, max, 0);
 }
+
+int fb_map(struct prizma_fb_info *out) { return syscall3(SYS_FB_MAP, (uintptr_t)out, 0, 0); }
+int shm_create(uint64_t bytes) { return syscall3(SYS_SHM_CREATE, bytes, 0, 0); }
+intptr_t shm_map(int id) { return syscall3(SYS_SHM_MAP, id, 0, 0); }
+int shm_unmap(int id) { return syscall3(SYS_SHM_UNMAP, id, 0, 0); }
+int service_register(const char *name) { return syscall3(SYS_REGISTER, (uintptr_t)name, 0, 0); }
+int service_lookup(const char *name) { return syscall3(SYS_LOOKUP, (uintptr_t)name, 0, 0); }
+int msg_send(int pid, const void *data, size_t size) {
+    return syscall3(SYS_SEND, pid, (uintptr_t)data, size);
+}
+int msg_recv(struct prizma_msg *out, int64_t timeout) {
+    return syscall3(SYS_RECV, (uintptr_t)out, timeout, 0);
+}
+int pipe(int fds[2]) { return syscall3(SYS_PIPE, (uintptr_t)fds, 0, 0); }
+int spawn_fds(const char *path, const char *const *argv, const int fds[3]) {
+    return syscall3(SYS_SPAWN_FDS, (uintptr_t)path, (uintptr_t)argv, (uintptr_t)fds);
+}
+int kill(int pid) { return syscall3(SYS_KILL, pid, 0, 0); }
+int wall_time(struct prizma_time *out) { return syscall3(SYS_TIME, (uintptr_t)out, 0, 0); }
+int set_layout(const char *name) { return syscall3(SYS_SET_LAYOUT, (uintptr_t)name, 0, 0); }

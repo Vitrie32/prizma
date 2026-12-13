@@ -4,9 +4,9 @@
 
 static const char *state_name(uint32_t state) {
     switch (state) {
-    case PRIZMA_PROC_RUNNING: return "running";
-    case PRIZMA_PROC_SLEEPING: return "sleeping";
-    case PRIZMA_PROC_ZOMBIE: return "zombie";
+    case PRIZMA_PROC_RUNNING: return "çalışıyor";
+    case PRIZMA_PROC_SLEEPING: return "uyuyor";
+    case PRIZMA_PROC_ZOMBIE: return "sonlandı";
     default: return "?";
     }
 }
@@ -18,9 +18,9 @@ int main(void) {
         if (!grown) break;
         list = grown;
         int64_t n = proclist(list, cap);
-        if (n < 0) { printf("ps: proclist failed (%ld)\n", n); free(list); return 1; }
+        if (n < 0) { printf("ps: süreçler okunamadı (%ld)\n", n); free(list); return 1; }
         if ((size_t)n == cap) continue;
-        puts("PID   PPID  STATE     MEM (KiB)  NAME");
+        puts("PID   PPID  DURUM       BELLEK (KiB)  AD");
         for (int64_t i = 0; i < n; i++)
             printf("%-5u %-5u %-9s %8lu  %.32s\n", list[i].pid, list[i].ppid,
                    state_name(list[i].state), list[i].mem_bytes / 1024, list[i].name);
@@ -28,6 +28,6 @@ int main(void) {
         return 0;
     }
     free(list);
-    puts("ps: out of memory");
+    puts("ps: bellek yetersiz");
     return 1;
 }

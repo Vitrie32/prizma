@@ -75,6 +75,10 @@ static NORETURN void exception_panic(struct interrupt_frame *f) {
     kprintf("    R10 %016lx  R11 %016lx  R12 %016lx\n", f->r10, f->r11, f->r12);
     kprintf("    R13 %016lx  R14 %016lx  R15 %016lx\n", f->r13, f->r14, f->r15);
     kprintf("    CR2 %016lx  CR3 %016lx\n", read_cr2(), read_cr3());
+    if (!(f->cs & 3)) {
+        uint64_t *sp = (uint64_t *)f->rsp;
+        kprintf("    stack: %lx %lx %lx %lx %lx\n", sp[0], sp[1], sp[2], sp[3], sp[4]);
+    }
     panic("unhandled CPU exception");
 }
 

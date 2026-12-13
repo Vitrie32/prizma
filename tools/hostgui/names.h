@@ -1,0 +1,27 @@
+/* Give freestanding entry points their own namespace alongside the host libc. */
+#define exit pz_exit
+#define write pz_write
+#define read pz_read
+#define open pz_open
+#define close pz_close
+#define getpid pz_getpid
+#define waitpid pz_waitpid
+#define sleep pz_sleep
+#define readdir pz_readdir
+#define stat pz_stat
+#define sbrk pz_sbrk
+#define sysinfo pz_sysinfo
+#define pipe pz_pipe
+#define kill pz_kill
+#define printf(...) pz_printf(__VA_ARGS__)
+#define putchar pz_putchar
+#define puts pz_puts
+#define memcpy pz_memcpy
+#define memmove pz_memmove
+#define memset pz_memset
+#define memcmp pz_memcmp
+#define strlen pz_strlen
+#define strcmp pz_strcmp
+#define strncmp pz_strncmp
+#define strncpy pz_strncpy
+#define strchr pz_strchr
