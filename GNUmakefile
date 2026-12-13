@@ -45,10 +45,14 @@ USER_CFLAGS := --target=x86_64-unknown-none-elf -std=gnu11 -ffreestanding \
     -Iuser/include -Ikernel/include -Iuser/third_party/bearssl/inc -MMD -MP
 USER_LDFLAGS := -m elf_x86_64 -static -nostdlib -z max-page-size=0x1000 --gc-sections -T user/user.ld
 GUI_PROGRAMS := desktop terminal files editor monitor settings
-USER_PROGRAMS := init sh ls cat echo ps mem uptime hello mkdir rm mv cp touch ping fetch netinfo utest fstest nettest crash $(GUI_PROGRAMS)
+USER_PROGRAMS := init sh ls cat echo ps mem uptime hello mkdir rm mv cp touch ping fetch netinfo utest fstest nettest crash js jstest $(GUI_PROGRAMS)
 GUI_BINS := $(addprefix $(USER_BUILD)/bin/,$(GUI_PROGRAMS))
 USER_BINS := $(addprefix $(USER_BUILD)/bin/,$(USER_PROGRAMS))
-USER_LIBOBJ := $(addprefix $(USER_BUILD)/lib/,syscall.o malloc.o stdio.o string.o printf.o libc_extra.o net.o tls.o tls_anchors.o)
+QJS_DIR := user/third_party/quickjs
+QJS_LIB := $(USER_BUILD)/libquickjs.a
+MUSL_DIR := user/third_party/musl-math
+MUSL_OBJ := $(patsubst $(MUSL_DIR)/src/%.c,$(USER_BUILD)/musl-math/%.o,$(wildcard $(MUSL_DIR)/src/*.c))
+USER_LIBOBJ := $(addprefix $(USER_BUILD)/lib/,syscall.o malloc.o stdio.o string.o printf.o libc_extra.o net.o tls.o tls_anchors.o libc_js.o fprintf.o vsnprintf.o setjmp.o callstack.o) $(MUSL_OBJ)
 GFX_OBJ := $(addprefix $(USER_BUILD)/lib/,gfx.o font.o brand.o)
 GUI_OBJ := $(addprefix $(USER_BUILD)/lib/,display_proto.o gui.o widgets.o)
 GFX_LIB := $(USER_BUILD)/libgfx.a
@@ -114,6 +118,11 @@ $(USER_BUILD)/lib/%.o: kernel/src/lib/%.c GNUmakefile
 	@echo "  CC   $< (user)"
 	@$(CC) $(USER_CFLAGS) -c $< -o $@
 
+$(USER_BUILD)/lib/%.o: user/lib/%.S GNUmakefile
+	@mkdir -p $(dir $@)
+	@echo "  AS   $<"
+	@$(CC) $(ASFLAGS) -c $< -o $@
+
 $(USER_CRT): user/lib/crt0.S GNUmakefile
 	@mkdir -p $(dir $@)
 	@echo "  AS   $<"
@@ -129,6 +138,8 @@ $(USER_LIB) $(GFX_LIB) $(GUI_LIB):
 
 $(GUI_BINS): private APP_LIBS := $(GUI_LIB) $(GFX_LIB)
 $(GUI_BINS): $(GUI_LIB) $(GFX_LIB)
+$(USER_BUILD)/bin/js $(USER_BUILD)/bin/jstest: private APP_LIBS := $(QJS_LIB)
+$(USER_BUILD)/bin/js $(USER_BUILD)/bin/jstest: $(QJS_LIB)
 $(USER_BUILD)/bin/desktop: private APP_OBJ := $(DESKTOP_RENDER)
 $(USER_BUILD)/bin/desktop: $(DESKTOP_RENDER)
 $(USER_BINS): $(USER_BUILD)/bin/%: $(USER_BUILD)/bin/%.o $(USER_CRT) $(USER_LIB) $(BEARSSL_LIB) user/user.ld
@@ -145,6 +156,33 @@ $(USER_BUILD)/bearssl/%.o: user/third_party/bearssl/src/%.c
 $(BEARSSL_LIB): $(BEARSSL_OBJ)
 	@echo "  AR   $@ ($(words $^) files)"
 	@$(AR) rcs $@.new $^ && mv -f $@.new $@
+
+# QuickJS (JavaScript engine) and the musl libm it needs, both vendored under user/third_party.
+# Third-party code: built without our warning flags. libm goes into libc.a (MUSL_OBJ above);
+# libquickjs.a is linked ahead of it by the programs that embed the engine (js, jstest). The
+# printf.c copy in the user library is renamed: user/lib/vsnprintf.c adds float formatting.
+QJS_OBJ := $(addprefix $(USER_BUILD)/quickjs/,quickjs.o libregexp.o libunicode.o cutils.o dtoa.o)
+QJS_VERSION_FLAG := -DCONFIG_VERSION='"$(shell cat $(QJS_DIR)/VERSION)"'
+QJS_CFLAGS := $(filter-out -Wall -Wextra -g -MMD -MP,$(USER_CFLAGS)) -w -funsigned-char -fwrapv \
+	-I$(QJS_DIR) $(QJS_VERSION_FLAG) -DCONFIG_NO_ATOMICS
+$(USER_BUILD)/quickjs/%.o: $(QJS_DIR)/%.c GNUmakefile
+	@mkdir -p $(dir $@)
+	@echo "  CC   $< (quickjs)"
+	@$(CC) $(QJS_CFLAGS) -c $< -o $@
+$(QJS_LIB): $(QJS_OBJ)
+	@echo "  AR   $@"
+	@rm -f $@
+	@$(AR) rcs $@ $^
+
+MUSL_CFLAGS := $(filter-out -Wall -Wextra -g -MMD -MP -mno-80387,$(USER_CFLAGS)) -w -mlong-double-64 \
+	-include features.h -I$(MUSL_DIR)/shim -I$(MUSL_DIR)/src
+$(USER_BUILD)/musl-math/%.o: $(MUSL_DIR)/src/%.c GNUmakefile
+	@mkdir -p $(dir $@)
+	@echo "  CC   $< (musl)"
+	@$(CC) $(MUSL_CFLAGS) -c $< -o $@
+
+$(USER_BUILD)/lib/printf.o: private USER_CFLAGS += -Dvsnprintf=__vsnprintf_basic -Dsnprintf=__snprintf_basic
+$(USER_BUILD)/bin/js.o $(USER_BUILD)/bin/jstest.o: private USER_CFLAGS += -isystem $(QJS_DIR) $(QJS_VERSION_FLAG)
 
 NOTO_DIR ?= /usr/share/fonts/noto
 MONO_FONT ?= /usr/share/fonts/TTF/DejaVuSansMono.ttf

@@ -1,0 +1,20 @@
+QuickJS, vendored from https://github.com/bellard/quickjs at commit 1cbb32a0b5d235b04cfffb55889958b4ea147fed
+(VERSION 2026-06-04, MIT, see LICENSE).
+
+Taken: quickjs.c libregexp.c libunicode.c cutils.c dtoa.c and the headers they include
+(quickjs.h libregexp.h libunicode.h cutils.h dtoa.h list.h quickjs-atom.h quickjs-opcode.h
+libregexp-opcode.h libunicode-table.h), LICENSE, VERSION.
+Not taken: quickjs-libc.c (the OS bindings; /bin/js has its own, see user/bin/js.c), qjs.c, qjsc.c,
+the test suites, and the experimental Temporal/Intl code (CONFIG_TEMPORAL_INTL stays undefined).
+
+Patches (everything else is byte for byte upstream; all are marked "PRIZMA PATCH"):
+  1. quickjs.c, near the top: CONFIG_ATOMICS is switched on unconditionally there, with no -D to
+     turn it off. A `!defined(CONFIG_NO_ATOMICS)` test was added so the Atomics object (which needs
+     pthreads) can be left out. The GNUmakefile defines CONFIG_NO_ATOMICS.
+  2. quickjs.c, JS_FreeRuntime: the call to js_atomics_free_waiters() is wrapped in #ifdef CONFIG_ATOMICS
+     (upstream calls it unconditionally although it is only defined with atomics).
+  3. quickjs.c, JS_ThrowStackOverflow: throws RangeError ("Maximum call stack size exceeded", as other
+     engines do) instead of InternalError ("stack overflow"), because web pages catch RangeError.
+
+Build: see the QuickJS rules in the top-level GNUmakefile (-DCONFIG_VERSION, -DCONFIG_NO_ATOMICS,
+-funsigned-char -fwrapv, built without our warning flags like BearSSL).

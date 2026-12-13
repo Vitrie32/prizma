@@ -90,3 +90,7 @@ void *realloc(void *ptr, size_t size) {
     }
     return p;
 }
+
+size_t malloc_usable_size(void *ptr) {
+    return ptr ? ((struct block *)ptr - 1)->size : 0;
+}

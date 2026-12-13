@@ -1,0 +1,14 @@
+Subset of musl libc's math library, https://git.musl-libc.org/git/musl at commit
+7813e9119eb5fe681b6750b8a033a0490bca0941 (MIT, see COPYRIGHT), unchanged.
+
+src/: the double precision functions QuickJS uses (and what they need internally):
+acos acosh asin asinh atan atan2 atanh cbrt ceil copysign cos cosh exp exp2 expm1 fabs floor fmax
+fmin fmod frexp hypot ldexp log log10 log1p log2 lrint modf pow round scalbn sin sinh sqrt tan tanh
+trunc, plus __cos __sin __tan __rem_pio2 __rem_pio2_large __expo2 __math_* and the *_data tables,
+libm.h and fp_arch.h from musl's src/internal and arch/generic. fabs, sqrt and lrint are musl's
+x86_64 versions (one SSE instruction).
+shim/: two tiny headers written for Prizma (endian.h, features.h) that stand in for musl's own.
+
+The build (GNUmakefile) compiles these with -include features.h and without -mno-80387: libm.h has an
+unused inline function on long double that clang refuses to compile on a target without x87.
+No x87 instruction is emitted.
