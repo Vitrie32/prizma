@@ -6,6 +6,7 @@
 #include <prizma/mm.h>
 #include <prizma/shell.h>
 #include <prizma/version.h>
+#include <prizma/vfs.h>
 
 #define MAX_LINE 256
 #define MAX_ARGS 16
@@ -25,6 +26,35 @@ static void cmd_echo(char **args) {
         kputs(args[i]);
     }
     kputc('\n');
+}
+
+static void cmd_ls(char **args) {
+    if (args[0] && args[1]) { kputs("usage: ls [path]\n"); return; }
+    const char *path = args[0] ? args[0] : "/";
+    struct vnode *n = vfs_lookup(path);
+    if (!n) { kprintf("ls: %s: not found\n", path); return; }
+    if (n->type != PRIZMA_TYPE_DIR) {
+        kprintf("%8lu  %s\n", n->size, n->name);
+        return;
+    }
+    struct prizma_dirent entry;
+    for (uint64_t i = 0; vfs_readdir(n, i, &entry) == 0; i++)
+        kprintf("%8lu  %s%s\n", entry.size, entry.name, entry.type == PRIZMA_TYPE_DIR ? "/" : "");
+}
+
+static void cmd_cat(char **args) {
+    if (!args[0] || args[1]) { kputs("usage: cat <path>\n"); return; }
+    struct vnode *n = vfs_lookup(args[0]);
+    if (!n) { kprintf("cat: %s: not found\n", args[0]); return; }
+    if (n->type == PRIZMA_TYPE_DIR) { kprintf("cat: %s: is a directory\n", args[0]); return; }
+    char buf[256];
+    uint64_t off = 0;
+    int64_t count;
+    while ((count = vfs_read(n, off, buf, sizeof(buf))) > 0) {
+        for (int64_t i = 0; i < count; i++) kputc(buf[i]);
+        off += count;
+    }
+    if (count < 0) kprintf("cat: %s: read error %ld\n", args[0], count);
 }
 
 static void cmd_version(char **args) {
@@ -184,6 +214,8 @@ static const struct {
     void (*run)(char **args);
 } commands[] = {
     { "help",     "List commands", cmd_help },
+    { "ls",       "[path]  List files and sizes", cmd_ls },
+    { "cat",      "<path>  Print a file", cmd_cat },
     { "clear",    "Clear the screen", cmd_clear },
     { "echo",     "<text...>  Print the arguments", cmd_echo },
     { "version",  "Show the kernel version", cmd_version },

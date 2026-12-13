@@ -5,6 +5,7 @@
 #include <prizma/log.h>
 #include <prizma/mm.h>
 #include <prizma/shell.h>
+#include <prizma/vfs.h>
 
 static bool filled(const uint8_t *p, size_t size, uint8_t value) {
     for (size_t i = 0; i < size; i++)
@@ -84,8 +85,9 @@ static uint32_t next_random(uint32_t *state) {
 }
 
 static const char *test_heap(void) {
-    struct { uint8_t *ptr; size_t size; } blocks[1000];
-    size_t order[ARRAY_SIZE(blocks)];
+    /* static: together these are ~24 KiB, more than a kernel thread stack */
+    static struct { uint8_t *ptr; size_t size; } blocks[1000];
+    static size_t order[ARRAY_SIZE(blocks)];
     size_t baseline = heap_used(), count = 0;
     uint32_t seed = 0x1234abcd;
     const char *error = NULL;
@@ -162,6 +164,28 @@ static const char *test_string(void) {
     return NULL;
 }
 
+static const char *test_vfs(void) {
+    static const char expected[] = "Prizma'ya hoş geldiniz! Welcome to Prizma!\n";
+    struct vnode *bin = vfs_lookup("/bin"), *motd = vfs_lookup("/etc/motd");
+    if (!bin || bin->type != PRIZMA_TYPE_DIR) return "missing /bin directory";
+    if (!motd || motd->type != PRIZMA_TYPE_FILE || motd->size != sizeof(expected) - 1)
+        return "missing or wrong size /etc/motd";
+    if (vfs_lookup("/etc//motd") != motd || vfs_lookup("/bin/../etc/motd") != motd ||
+        vfs_lookup("/.././bin///") != bin || vfs_lookup("/nope")) return "path resolution";
+
+    char buf[sizeof(expected)];
+    if (vfs_read(motd, 0, buf, sizeof(buf)) != sizeof(expected) - 1 ||
+        memcmp(buf, expected, sizeof(expected) - 1)) return "motd contents";
+    if (vfs_read(motd, motd->size - 4, buf, sizeof(buf)) != 4 ||
+        memcmp(buf, expected + motd->size - 4, 4)) return "read across EOF";
+    if (vfs_read(motd, motd->size, buf, 1) || vfs_read(motd, UINT64_MAX, buf, 1))
+        return "read at or after EOF";
+    struct prizma_dirent entry;
+    if (vfs_readdir(bin, 0, &entry) || vfs_readdir(bin, UINT64_MAX, &entry) != -PRIZMA_ENOENT ||
+        vfs_readdir(motd, 0, &entry) != -PRIZMA_ENOTDIR) return "directory enumeration";
+    return NULL;
+}
+
 static const char *test_timer(void) {
     uint64_t start = timer_ticks();
     timer_sleep_ms(50);
@@ -189,7 +213,7 @@ bool selftest_run(void) {
     } tests[] = {
         { "pmm", test_pmm }, { "vmm", test_vmm }, { "heap", test_heap },
         { "printf", test_printf }, { "string", test_string }, { "timer", test_timer },
-        { "interrupts", test_interrupts },
+        { "interrupts", test_interrupts }, { "vfs", test_vfs },
     };
     size_t passed = 0;
     for (size_t i = 0; i < ARRAY_SIZE(tests); i++) {

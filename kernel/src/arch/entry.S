@@ -5,6 +5,7 @@
 .align 16
 kernel_stack_bottom:
     .skip 65536
+.global kernel_stack_top
 kernel_stack_top:
 
 .section .text

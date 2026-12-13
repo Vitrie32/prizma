@@ -10,6 +10,7 @@
 
 void gdt_init(void);
 void idt_init(void);
+void tss_set_rsp0(uint64_t rsp0);
 
 typedef void (*interrupt_handler_t)(struct interrupt_frame *frame);
 void interrupt_register(uint8_t vector, interrupt_handler_t handler);

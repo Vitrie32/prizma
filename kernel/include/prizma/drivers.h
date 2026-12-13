@@ -5,6 +5,7 @@
 void serial_init(void);
 void serial_putc(char c);
 bool serial_received(void);
+void serial_enable_irq(void);
 char serial_getc(void);
 
 /* console.c: framebuffer text console with a small ANSI subset (colors, clear) */
@@ -35,7 +36,9 @@ int keyboard_getc(void);
 bool keyboard_set_layout(const char *name);
 const char *keyboard_layout(void);
 
-/* Blocking read of one character from the keyboard or the serial port. */
+/* Queues typed text (UTF-8) from an input driver and wakes readers. */
+void input_push(const char *s);
+/* Blocking read of one byte of typed text from the keyboard or the serial port. */
 char input_getc(void);
 
 /* power.c */

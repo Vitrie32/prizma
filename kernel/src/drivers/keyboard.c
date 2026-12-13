@@ -2,6 +2,7 @@
 #include <prizma/drivers.h>
 #include <prizma/io.h>
 #include <prizma/lib.h>
+#include <prizma/sched.h>
 #include <stdatomic.h>
 
 #define PS2_STATUS 0x64
@@ -57,16 +58,21 @@ static bool left_shift, right_shift, left_ctrl, right_ctrl, altgr, caps, caps_do
 static unsigned pause_remaining;
 static uint8_t buf[256];
 static _Atomic unsigned head, tail;
+static struct waitqueue input_waiters;
 
-/* Single producer (IRQ) / single consumer ring. A multi-byte character is queued whole or not at all. */
-static void enqueue(const char *s) {
+/* Input ring shared by the keyboard and the serial port, filled from their IRQs.
+ * A multi-byte character is queued whole or not at all. */
+void input_push(const char *s) {
     size_t n = strlen(s);
     unsigned write = atomic_load_explicit(&head, memory_order_relaxed);
     unsigned read = atomic_load_explicit(&tail, memory_order_acquire);
     if (ARRAY_SIZE(buf) - (write - read) < n) return;
     for (size_t i = 0; i < n; i++) buf[(write + i) % ARRAY_SIZE(buf)] = (uint8_t)s[i];
     atomic_store_explicit(&head, write + n, memory_order_release);
+    waitqueue_wake_all(&input_waiters);
 }
+
+#define enqueue input_push
 
 static void keyboard_irq(struct interrupt_frame *frame) {
     UNUSED(frame);
@@ -144,12 +150,9 @@ char input_getc(void) {
     for (;;) {
         int c = keyboard_getc();
         if (c >= 0) return (char)c;
-        if (serial_received()) {
-            char byte = serial_getc();
-            if (byte == '\r') return '\n';
-            if (byte == 0x7F) return '\b';
-            return byte;
-        }
-        hlt(); /* The PIT wakes us at least every 10 ms, so a key that lands just before hlt is not lost. */
+        uint64_t f = irq_save();
+        /* Re-check with interrupts off so a key arriving now cannot be missed. */
+        if (atomic_load(&head) == atomic_load(&tail)) waitqueue_sleep(&input_waiters);
+        irq_restore(f);
     }
 }

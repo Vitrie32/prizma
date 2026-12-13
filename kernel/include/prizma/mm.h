@@ -21,6 +21,17 @@ bool vmm_map(uint64_t virt, uint64_t phys, uint64_t flags);
 void vmm_unmap(uint64_t virt);
 uint64_t vmm_translate(uint64_t virt); /* physical address, or 0 if unmapped */
 
+/* Address spaces. Every space shares the kernel half (PML4 entries 256-511) with the kernel's
+ * own tables, so kernel mappings made later are visible everywhere. */
+uint64_t vmm_kernel_space(void);
+uint64_t vmm_space_create(void);               /* new PML4 (physical address), 0 on failure */
+void vmm_space_destroy(uint64_t space);        /* frees all user-half tables and the frames they map */
+bool vmm_map_in(uint64_t space, uint64_t virt, uint64_t phys, uint64_t flags);
+uint64_t vmm_unmap_in(uint64_t space, uint64_t virt); /* returns the physical frame that was mapped, or 0 */
+/* Leaf entry for virt in space (flags in the low bits and bit 63), or 0 if unmapped. */
+uint64_t vmm_query(uint64_t space, uint64_t virt);
+void vmm_switch(uint64_t space);
+
 /* heap.c: kernel heap */
 #define HEAP_BASE 0xffffc00000000000UL
 #define HEAP_MAX  (256UL * 1024 * 1024)

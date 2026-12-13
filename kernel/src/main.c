@@ -7,6 +7,8 @@
 #include <prizma/shell.h>
 #include <prizma/version.h>
 #include <prizma/vfs.h>
+#include <prizma/proc.h>
+#include <prizma/sched.h>
 
 void boot_check(void);
 void kmain(void);
@@ -22,6 +24,47 @@ static bool cmdline_has(const char *word) {
         s = e;
     }
     return false;
+}
+
+static bool run_selftests(void) {
+    bool ok = selftest_run();
+    if (vfs_lookup("/bin/utest")) {
+        kprintf("Running /bin/utest in user mode\n");
+        const char *argv[] = { "utest", NULL };
+        int pid = process_spawn("/bin/utest", argv, NULL);
+        int code = pid < 0 ? pid : process_kernel_wait(pid);
+        kprintf("  [%s] user mode tests (exit %d)\n", code == 0 ? "PASS" : "FAIL", code);
+        ok = ok && code == 0;
+    }
+    return ok;
+}
+
+static void kernel_shell_thread(void *arg) {
+    UNUSED(arg);
+    shell_run();
+}
+
+/* Everything after early boot runs in a normal thread so it can sleep and block. */
+static void kernel_main(void *arg) {
+    UNUSED(arg);
+    if (cmdline_has("selftest")) {
+        bool ok = run_selftests();
+        qemu_debug_exit(ok ? 0x10 : 0x11);
+        kprintf("selftest %s (no isa-debug-exit device)\n", ok ? "passed" : "FAILED");
+        return;
+    }
+    if (!cmdline_has("kshell")) {
+        const char *argv[] = { "init", NULL };
+        int pid = process_spawn("/bin/init", argv, NULL);
+        if (pid > 0) {
+            LOG_OK("Started /bin/init (pid %d)", pid);
+            int code = process_kernel_wait(pid);
+            kprintf("init exited with status %d; starting the kernel shell\n", code);
+        } else {
+            kprintf("Could not start /bin/init (error %d); starting the kernel shell\n", -pid);
+        }
+    }
+    thread_create("kshell", kernel_shell_thread, NULL, NULL);
 }
 
 void kmain(void) {
@@ -43,18 +86,16 @@ void kmain(void) {
     heap_init();
     LOG_OK("Kernel heap at 0x%lx", HEAP_BASE);
     vfs_init();
+    sched_init();
+    syscall_init();
     pic_init();
     pit_init();
     keyboard_init();
+    serial_enable_irq();
+    LOG_OK("Scheduler, system calls, PIT %d Hz, PS/2 keyboard, serial input", TIMER_HZ);
+
+    thread_create("main", kernel_main, NULL, NULL);
     sti();
-    LOG_OK("Interrupts on: PIT %d Hz, PS/2 keyboard", TIMER_HZ);
-
-    if (cmdline_has("selftest")) {
-        bool ok = selftest_run();
-        qemu_debug_exit(ok ? 0x10 : 0x11);
-        kprintf("selftest %s (no isa-debug-exit device, halting)\n", ok ? "passed" : "FAILED");
-        halt_forever();
-    }
-
-    shell_run();
+    /* The boot thread is now the idle thread: it only runs when nothing else can. */
+    for (;;) hlt();
 }

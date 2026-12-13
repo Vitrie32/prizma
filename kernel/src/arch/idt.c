@@ -1,6 +1,8 @@
 #include <prizma/arch.h>
 #include <prizma/drivers.h>
 #include <prizma/log.h>
+#include <prizma/proc.h>
+#include <prizma/sched.h>
 
 struct idt_entry {
     uint16_t offset_low;
@@ -91,9 +93,11 @@ void interrupt_dispatch(struct interrupt_frame *f) {
         }
         if (handlers[v]) handlers[v](f);
         pic_eoi(irq);
+        sched_preempt_point();
         return;
     }
     if (handlers[v]) { handlers[v](f); return; }
+    if (v < 32 && (f->cs & 3)) process_fault(v, exception_names[v], f->rip, read_cr2());
     if (v < 32) exception_panic(f);
     kprintf("unexpected interrupt vector %lu\n", v);
 }

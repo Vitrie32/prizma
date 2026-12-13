@@ -106,6 +106,11 @@ void vmm_init(void) {
         map_hhdm_range(e->base, e->base + e->length, VMM_WRITE | VMM_NX);
     }
 
+    /* Give every kernel-half PML4 slot a PDPT now, so the entries copied into each new
+     * address space never change and later kernel mappings show up in all of them. */
+    for (size_t i = 256; i < 512; i++)
+        if (!next_level(kernel_pml4, i, true)) panic("vmm: out of memory for kernel PDPTs");
+
     write_cr3(kernel_pml4_phys);
 }
 
@@ -131,4 +136,72 @@ uint64_t vmm_translate(uint64_t virt) {
     uint64_t *e = leaf(virt, &size);
     if (!e || !(*e & PTE_PRESENT)) return 0;
     return (*e & PTE_ADDR & ~(size - 1)) + (virt & (size - 1));
+}
+
+uint64_t vmm_kernel_space(void) { return kernel_pml4_phys; }
+
+uint64_t vmm_space_create(void) {
+    uint64_t phys = pmm_alloc();
+    if (!phys) return 0;
+    uint64_t *pml4 = phys_to_virt(phys);
+    for (size_t i = 256; i < 512; i++) pml4[i] = kernel_pml4[i];
+    return phys;
+}
+
+void vmm_space_destroy(uint64_t space) {
+    uint64_t *pml4 = phys_to_virt(space);
+    for (size_t i = 0; i < 256; i++) {
+        if (!(pml4[i] & PTE_PRESENT)) continue;
+        uint64_t *pdpt = phys_to_virt(pml4[i] & PTE_ADDR);
+        for (size_t j = 0; j < 512; j++) {
+            if (!(pdpt[j] & PTE_PRESENT)) continue;
+            uint64_t *pd = phys_to_virt(pdpt[j] & PTE_ADDR);
+            for (size_t k = 0; k < 512; k++) {
+                if (!(pd[k] & PTE_PRESENT)) continue;
+                uint64_t *pt = phys_to_virt(pd[k] & PTE_ADDR);
+                for (size_t l = 0; l < 512; l++)
+                    if (pt[l] & PTE_PRESENT) pmm_free(pt[l] & PTE_ADDR);
+                pmm_free(pd[k] & PTE_ADDR);
+            }
+            pmm_free(pdpt[j] & PTE_ADDR);
+        }
+        pmm_free(pml4[i] & PTE_ADDR);
+    }
+    pmm_free(space);
+}
+
+bool vmm_map_in(uint64_t space, uint64_t virt, uint64_t phys, uint64_t flags) {
+    uint64_t f = irq_save();
+    bool ok = map_in(phys_to_virt(space), virt, phys, flags, false);
+    irq_restore(f);
+    if (ok && read_cr3() == space) invlpg(virt);
+    return ok;
+}
+
+static uint64_t *leaf_in(uint64_t space, uint64_t virt) {
+    uint64_t *pdpt = next_level(phys_to_virt(space), (virt >> 39) & 0x1FF, false);
+    if (!pdpt) return NULL;
+    uint64_t *pd = next_level(pdpt, (virt >> 30) & 0x1FF, false);
+    if (!pd) return NULL;
+    uint64_t *pt = next_level(pd, (virt >> 21) & 0x1FF, false);
+    if (!pt) return NULL;
+    return &pt[(virt >> 12) & 0x1FF];
+}
+
+uint64_t vmm_unmap_in(uint64_t space, uint64_t virt) {
+    uint64_t f = irq_save();
+    uint64_t *e = leaf_in(space, virt), phys = 0;
+    if (e && (*e & PTE_PRESENT)) { phys = *e & PTE_ADDR; *e = 0; }
+    irq_restore(f);
+    if (phys && read_cr3() == space) invlpg(virt);
+    return phys;
+}
+
+uint64_t vmm_query(uint64_t space, uint64_t virt) {
+    uint64_t *e = leaf_in(space, virt);
+    return e && (*e & PTE_PRESENT) ? *e : 0;
+}
+
+void vmm_switch(uint64_t space) {
+    if (read_cr3() != space) write_cr3(space);
 }

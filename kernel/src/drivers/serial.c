@@ -1,5 +1,6 @@
 #include <prizma/drivers.h>
 #include <prizma/io.h>
+#include <prizma/arch.h>
 
 #define COM1 0x3F8
 
@@ -27,3 +28,19 @@ void serial_putc(char c) {
 bool serial_received(void) { return present && (inb(COM1 + 5) & 0x01); }
 
 char serial_getc(void) { return (char)inb(COM1); }
+
+/* Received bytes go into the shared input ring; a terminal sends CR for Enter and DEL for Backspace. */
+static void serial_irq(struct interrupt_frame *f) {
+    UNUSED(f);
+    while (serial_received()) {
+        char c = serial_getc();
+        char s[2] = { c == '\r' ? '\n' : c == 0x7F ? '\b' : c, 0 };
+        if (s[0]) input_push(s);
+    }
+}
+
+void serial_enable_irq(void) {
+    if (!present) return;
+    irq_register(4, serial_irq);
+    outb(COM1 + 1, 0x01); /* interrupt on received data */
+}
