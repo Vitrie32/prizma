@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prizma masaüstü</title>
+<style>
+:root {
+  --page-bg: #f3f3f3; --page-fg: #1a1a1a; --page-muted: #4a4a4a; --card: #ffffff; --line: #d1d1d1;
+  --accent: #0f6cbd; --accent-fg: #ffffff;
+  /* desktop tokens (light) */
+  --desk: #c9d6e3; --surface: #ffffff; --surface-2: #f5f5f5; --surface-3: #ebebeb;
+  --text: #1a1a1a; --text-2: #424242; --stroke: #d1d1d1; --bar: #f0f0f0; --shadow: 0 8px 24px rgba(0,0,0,.18);
+  --term-bg: #ffffff; --term-fg: #1a1a1a; --term-accent: #0f6cbd;
+}
+:root[data-theme="dark"] {
+  --page-bg: #1c1c1c; --page-fg: #f5f5f5; --page-muted: #c8c8c8; --card: #292929; --line: #444;
+  --accent: #479ef5; --accent-fg: #0a0a0a;
+  --desk: #22303d; --surface: #2b2b2b; --surface-2: #333333; --surface-3: #3d3d3d;
+  --text: #ffffff; --text-2: #d6d6d6; --stroke: #4a4a4a; --bar: #202020; --shadow: 0 8px 24px rgba(0,0,0,.5);
+  --term-bg: #1a1a1a; --term-fg: #f0f0f0; --term-accent: #6cb8f6;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page-bg); color: var(--page-fg);
+  font-family: "Noto Sans", "Segoe UI", system-ui, sans-serif; font-size: 18px; line-height: 1.5; }
+header, section { max-width: 1320px; margin: 0 auto; padding: 0 16px; }
+header { padding-top: 32px; padding-bottom: 8px; display: flex; flex-wrap: wrap; gap: 16px; align-items: end; justify-content: space-between; }
+h1 { font-size: 34px; margin: 0 0 4px; font-weight: 700; }
+h2 { font-size: 26px; margin: 0; font-weight: 700; }
+.lead { color: var(--page-muted); margin: 0; max-width: 760px; }
+.toggle { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.toggle button { font: inherit; font-size: 17px; padding: 8px 18px; border: 0; background: var(--card); color: var(--page-fg); cursor: pointer; }
+.toggle button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
+section { margin-top: 40px; }
+.head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 6px; }
+.tag { font-size: 16px; font-weight: 700; padding: 2px 10px; border-radius: 6px; background: var(--accent); color: var(--accent-fg); }
+.why { color: var(--page-muted); margin: 0 0 14px; max-width: 900px; }
+.frame { width: 100%; aspect-ratio: 1280 / 800; position: relative; overflow: hidden; border-radius: 10px; border: 1px solid var(--line); background: var(--desk); }
+.screen { position: absolute; top: 0; left: 0; width: 1280px; height: 800px; transform-origin: 0 0; background: var(--desk); color: var(--text); font-size: 15px; }
+footer { max-width: 1320px; margin: 48px auto 64px; padding: 0 16px; color: var(--page-muted); }
+
+/* shared desktop pieces */
+.win { position: absolute; background: var(--surface); border: 1px solid var(--stroke); border-radius: 8px; box-shadow: var(--shadow); overflow: hidden; }
+.tb { height: 40px; display: flex; align-items: center; padding: 0 6px 0 14px; gap: 10px; background: var(--surface); border-bottom: 1px solid var(--stroke); font-weight: 600; font-size: 15px; }
+.tb .t { flex: 1; }
+.tb .ctl { width: 40px; height: 32px; display: grid; place-items: center; border-radius: 4px; color: var(--text-2); }
+.tb .ctl.x:hover { background: #c42b1c; color: #fff; }
+.ico { width: 20px; height: 20px; border-radius: 5px; display: inline-grid; place-items: center; color: #fff; font-size: 12px; font-weight: 700; flex: none; }
+.c-term { background: #2b2b2b; } .c-files { background: #c19c00; } .c-set { background: #616161; } .c-edit { background: #0f6cbd; } .c-mon { background: #107c10; }
+.term { background: var(--term-bg); color: var(--term-fg); font-family: "Fira Mono", "DejaVu Sans Mono", monospace; font-size: 15px; line-height: 1.55; padding: 12px 16px; height: calc(100% - 40px); white-space: pre; }
+.term .p { color: var(--term-accent); font-weight: 700; }
+.files { display: flex; height: calc(100% - 40px); }
+.files nav { width: 180px; background: var(--surface-2); padding: 10px 8px; border-right: 1px solid var(--stroke); }
+.files nav div { padding: 7px 10px; border-radius: 6px; color: var(--text-2); }
+.files nav .on { background: var(--surface-3); color: var(--text); font-weight: 600; }
+.files main { flex: 1; padding: 8px 0; }
+.row { display: grid; grid-template-columns: 1fr 110px 90px; padding: 8px 16px; gap: 8px; align-items: center; }
+.row.h { color: var(--text-2); font-size: 14px; font-weight: 600; border-bottom: 1px solid var(--stroke); }
+.row .n { display: flex; gap: 10px; align-items: center; }
+.row.sel { background: var(--surface-3); }
+.fi { width: 18px; height: 14px; border-radius: 2px; background: #c19c00; } .fd { width: 14px; height: 18px; border-radius: 2px; background: #8a8a8a; }
+.set { padding: 18px 22px; }
+.set h3 { margin: 0 0 14px; font-size: 22px; }
+.opt { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; background: var(--surface-2); border: 1px solid var(--stroke); border-radius: 6px; margin-bottom: 8px; }
+.opt small { display: block; color: var(--text-2); font-size: 13px; }
+.sw { width: 40px; height: 20px; border-radius: 10px; background: var(--accent); position: relative; }
+.sw::after { content: ""; position: absolute; right: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; }
+.sel-box { padding: 6px 12px; border: 1px solid var(--stroke); border-radius: 4px; background: var(--surface); min-width: 130px; }
+.clock { text-align: right; line-height: 1.25; font-size: 14px; }
+.kbd { font-weight: 700; font-size: 13px; padding: 2px 6px; border: 1px solid var(--stroke); border-radius: 4px; }
+
+/* A: classic taskbar */
+.a-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 52px; background: var(--bar); border-top: 1px solid var(--stroke); display: flex; align-items: center; padding: 0 10px; gap: 4px; }
+.a-start { height: 40px; padding: 0 14px; display: flex; align-items: center; gap: 10px; border-radius: 6px; background: var(--accent); color: var(--accent-fg); font-weight: 700; }
+.a-app { height: 40px; padding: 0 12px; display: flex; align-items: center; gap: 8px; border-radius: 6px; position: relative; }
+.a-app.on { background: var(--surface-3); }
+.a-app.on::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: 2px; height: 3px; border-radius: 2px; background: var(--accent); }
+.a-tray { margin-left: auto; display: flex; align-items: center; gap: 14px; padding-right: 6px; }
+.a-menu { position: absolute; left: 10px; bottom: 60px; width: 380px; background: var(--surface); border: 1px solid var(--stroke); border-radius: 8px; box-shadow: var(--shadow); padding: 14px; }
+.search { border: 1px solid var(--stroke); border-bottom: 2px solid var(--accent); border-radius: 6px; padding: 9px 12px; color: var(--text-2); background: var(--surface-2); }
+.a-menu .lbl { margin: 14px 4px 6px; font-weight: 700; font-size: 14px; color: var(--text-2); }
+.a-item { display: flex; gap: 12px; align-items: center; padding: 9px 8px; border-radius: 6px; }
+.a-item.hl { background: var(--surface-3); }
+.a-power { display: flex; justify-content: space-between; border-top: 1px solid var(--stroke); margin-top: 10px; padding-top: 10px; color: var(--text-2); }
+
+/* B: centred dock + launcher grid */
+.b-bar { position: absolute; left: 50%; transform: translateX(-50%); bottom: 10px; height: 60px; background: var(--bar); border: 1px solid var(--stroke); border-radius: 10px; display: flex; align-items: center; gap: 6px; padding: 0 10px; box-shadow: var(--shadow); }
+.b-btn { width: 46px; height: 46px; border-radius: 8px; display: grid; place-items: center; position: relative; }
+.b-btn.on { background: var(--surface-3); }
+.b-btn.on::after { content: ""; position: absolute; bottom: 3px; width: 16px; height: 3px; border-radius: 2px; background: var(--accent); }
+.b-btn .ico { width: 30px; height: 30px; font-size: 15px; border-radius: 7px; }
+.b-sep { width: 1px; height: 34px; background: var(--stroke); margin: 0 4px; }
+.b-status { position: absolute; right: 14px; bottom: 18px; display: flex; gap: 12px; align-items: center; background: var(--bar); border: 1px solid var(--stroke); border-radius: 8px; padding: 6px 12px; }
+.b-launch { position: absolute; left: 50%; transform: translateX(-50%); bottom: 82px; width: 600px; background: var(--surface); border: 1px solid var(--stroke); border-radius: 10px; box-shadow: var(--shadow); padding: 18px; }
+.b-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 14px; }
+.b-tile { display: grid; justify-items: center; gap: 8px; padding: 12px 4px; border-radius: 8px; font-size: 14px; }
+.b-tile.hl { background: var(--surface-3); }
+.b-tile .ico { width: 40px; height: 40px; font-size: 18px; border-radius: 9px; }
+
+/* C: command centre (agent-native) */
+.c-top { position: absolute; left: 0; right: 0; top: 0; height: 44px; background: var(--bar); border-bottom: 1px solid var(--stroke); display: flex; align-items: center; padding: 0 14px; gap: 14px; }
+.c-ws { display: flex; gap: 4px; }
+.c-ws span { padding: 3px 10px; border-radius: 5px; font-weight: 600; font-size: 14px; color: var(--text-2); }
+.c-ws span.on { background: var(--accent); color: var(--accent-fg); }
+.c-cmd { margin: 0 auto; width: 420px; border: 1px solid var(--stroke); border-radius: 6px; padding: 5px 12px; color: var(--text-2); background: var(--surface); display: flex; justify-content: space-between; }
+.c-pal { position: absolute; left: 50%; transform: translateX(-50%); top: 120px; width: 640px; background: var(--surface); border: 1px solid var(--stroke); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; }
+.c-in { padding: 16px 18px; font-size: 20px; border-bottom: 1px solid var(--stroke); }
+.c-in .cur { display: inline-block; width: 2px; height: 22px; background: var(--accent); vertical-align: -4px; margin-left: 2px; }
+.c-grp { padding: 10px 18px 4px; font-size: 13px; font-weight: 700; color: var(--text-2); }
+.c-res { display: flex; gap: 12px; align-items: center; padding: 10px 18px; }
+.c-res.hl { background: var(--surface-3); box-shadow: inset 3px 0 0 var(--accent); }
+.c-res .app { color: var(--text-2); }
+.c-res .k { margin-left: auto; color: var(--text-2); font-size: 13px; }
+.dim { position: absolute; inset: 44px 0 0 0; background: rgba(0,0,0,.25); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Prizma masaüstü: üç yön</h1>
+    <p class="lead">Hepsi düz yüzeyler, büyük ve net yazı, Fluent 2 düzeni. Gradyan, cam efekti ya da parıltı yok. Birini seç, karışım da olur ("A'nın çubuğu + C'nin komut paleti" gibi).</p>
+  </div>
+  <div class="toggle" role="group" aria-label="Tema">
+    <button type="button" data-set="light" aria-pressed="true">Açık</button>
+    <button type="button" data-set="dark" aria-pressed="false">Koyu</button>
+  </div>
+</header>
+
+<section>
+  <div class="head"><span class="tag">A</span><h2>Klasik</h2></div>
+  <p class="why">Altta tam genişlik görev çubuğu, solda Başlat menüsü, sağda saat ve klavye düzeni. Windows'tan gelen herkes ilk dakikada kullanır.</p>
+  <div class="frame"><div class="screen">
+    <div class="win" style="left:330px;top:40px;width:640px;height:400px">
+      <div class="tb"><span class="ico c-files">D</span><span class="t">Dosyalar</span><span class="ctl">–</span><span class="ctl">□</span><span class="ctl x">✕</span></div>
+      <div class="files"><nav><div class="on">Ana klasör</div><div>Belgeler</div><div>Programlar</div><div>Sistem</div></nav>
+        <main><div class="row h"><span>Ad</span><span>Değiştirme</span><span>Boyut</span></div>
+          <div class="row"><span class="n"><span class="fi"></span>Belgeler</span><span>Bugün</span><span>–</span></div>
+          <div class="row sel"><span class="n"><span class="fi"></span>Projeler</span><span>Dün</span><span>–</span></div>
+          <div class="row"><span class="n"><span class="fd"></span>notlar.txt</span><span>Bugün</span><span>2 KB</span></div>
+          <div class="row"><span class="n"><span class="fd"></span>hoşgeldin.txt</span><span>12.12.2026</span><span>1 KB</span></div></main></div>
+    </div>
+    <div class="win" style="left:620px;top:250px;width:580px;height:360px">
+      <div class="tb"><span class="ico c-term">&gt;</span><span class="t">Terminal</span><span class="ctl">–</span><span class="ctl">□</span><span class="ctl x">✕</span></div>
+      <div class="term"><span class="p">prizma$</span> ps
+PID  PPID  DURUM     BELLEK  AD
+1    0     uyuyor    272 KB  init
+4    1     çalışıyor 512 KB  masaüstü
+9    4     uyuyor    276 KB  terminal
+<span class="p">prizma$</span> cat hoşgeldin.txt
+Prizma'ya hoş geldiniz!
+<span class="p">prizma$</span> </div>
+    </div>
+    <div class="a-menu">
+      <div class="search">Uygulama ya da dosya ara</div>
+      <div class="lbl">Uygulamalar</div>
+      <div class="a-item hl"><span class="ico c-term">&gt;</span>Terminal</div>
+      <div class="a-item"><span class="ico c-files">D</span>Dosyalar</div>
+      <div class="a-item"><span class="ico c-edit">M</span>Metin düzenleyici</div>
+      <div class="a-item"><span class="ico c-mon">S</span>Sistem izleyici</div>
+      <div class="a-item"><span class="ico c-set">A</span>Ayarlar</div>
+      <div class="a-power"><span>Ali</span><span>Yeniden başlat · Kapat</span></div>
+    </div>
+    <div class="a-bar">
+      <div class="a-start">◆ Prizma</div>
+      <div class="a-app on"><span class="ico c-files">D</span>Dosyalar</div>
+      <div class="a-app on"><span class="ico c-term">&gt;</span>Terminal</div>
+      <div class="a-app"><span class="ico c-set">A</span>Ayarlar</div>
+      <div class="a-tray"><span class="kbd">TR</span><span>🔊</span><div class="clock">14:32<br>13.12.2026</div></div>
+    </div>
+  </div></div>
+</section>
+
+<section>
+  <div class="head"><span class="tag">B</span><h2>Ortalı dock</h2></div>
+  <p class="why">Ortada yüzen bir dock, uygulamalar büyük kareler halinde bir başlatıcıda. Daha modern ve sade, ekranda daha az çizgi var.</p>
+  <div class="frame"><div class="screen">
+    <div class="win" style="left:80px;top:50px;width:560px;height:470px">
+      <div class="tb"><span class="ico c-set">A</span><span class="t">Ayarlar</span><span class="ctl">–</span><span class="ctl">□</span><span class="ctl x">✕</span></div>
+      <div class="set"><h3>Klavye ve dil</h3>
+        <div class="opt"><div>Klavye düzeni<small>Fiziksel tuş yerleşimi</small></div><span class="sel-box">Türkçe Q ▾</span></div>
+        <div class="opt"><div>Sistem dili<small>Menüler ve mesajlar</small></div><span class="sel-box">Türkçe ▾</span></div>
+        <div class="opt"><div>Büyük yazı<small>Tüm arayüz %125</small></div><span class="sw"></span></div>
+        <div class="opt"><div>Koyu tema<small>Gece kullanımı için</small></div><span class="sw"></span></div>
+      </div>
+    </div>
+    <div class="win" style="left:690px;top:70px;width:520px;height:330px">
+      <div class="tb"><span class="ico c-term">&gt;</span><span class="t">Terminal</span><span class="ctl">–</span><span class="ctl">□</span><span class="ctl x">✕</span></div>
+      <div class="term"><span class="p">prizma$</span> mem
+Toplam: 254 MB
+Kullanılan: 6 MB
+Boş: 248 MB
+<span class="p">prizma$</span> </div>
+    </div>
+    <div class="b-launch">
+      <div class="search">Ara</div>
+      <div class="b-grid">
+        <div class="b-tile hl"><span class="ico c-term">&gt;</span>Terminal</div>
+        <div class="b-tile"><span class="ico c-files">D</span>Dosyalar</div>
+        <div class="b-tile"><span class="ico c-edit">M</span>Metin</div>
+        <div class="b-tile"><span class="ico c-mon">S</span>İzleyici</div>
+        <div class="b-tile"><span class="ico c-set">A</span>Ayarlar</div>
+      </div>
+    </div>
+    <div class="b-bar">
+      <div class="b-btn" style="background:var(--accent);color:var(--accent-fg);font-weight:800;font-size:20px">◆</div>
+      <div class="b-sep"></div>
+      <div class="b-btn on"><span class="ico c-set">A</span></div>
+      <div class="b-btn on"><span class="ico c-term">&gt;</span></div>
+      <div class="b-btn"><span class="ico c-files">D</span></div>
+      <div class="b-btn"><span class="ico c-edit">M</span></div>
+    </div>
+    <div class="b-status"><span class="kbd">TR</span><div class="clock">14:32<br>13.12.2026</div></div>
+  </div></div>
+</section>
+
+<section>
+  <div class="head"><span class="tag">C</span><h2>Komut merkezi</h2></div>
+  <p class="why">Üstte ince bir çubuk ve ortada bir komut kutusu. Sadece uygulama değil, uygulamaların eylemlerini de arar ("klavye düzenini değiştir", "yeni klasör"). Ajan uyumlu kimliğin görünen yüzü bu olur: aynı eylem listesini bir AI de kullanır.</p>
+  <div class="frame"><div class="screen">
+    <div class="c-top">
+      <div class="c-ws"><span class="on">1</span><span>2</span><span>3</span></div>
+      <div class="c-cmd"><span>Ne yapmak istiyorsun?</span><span class="kbd">Ctrl Boşluk</span></div>
+      <span class="kbd">TR</span><span>14:32</span>
+    </div>
+    <div class="win" style="left:10px;top:54px;width:625px;height:736px">
+      <div class="tb"><span class="ico c-files">D</span><span class="t">Dosyalar</span><span class="ctl x">✕</span></div>
+      <div class="files"><nav><div class="on">Ana klasör</div><div>Belgeler</div><div>Programlar</div></nav>
+        <main><div class="row h"><span>Ad</span><span>Değiştirme</span><span>Boyut</span></div>
+          <div class="row"><span class="n"><span class="fi"></span>Belgeler</span><span>Bugün</span><span>–</span></div>
+          <div class="row"><span class="n"><span class="fi"></span>Projeler</span><span>Dün</span><span>–</span></div>
+          <div class="row"><span class="n"><span class="fd"></span>notlar.txt</span><span>Bugün</span><span>2 KB</span></div></main></div>
+    </div>
+    <div class="win" style="left:645px;top:54px;width:625px;height:736px">
+      <div class="tb"><span class="ico c-term">&gt;</span><span class="t">Terminal</span><span class="ctl x">✕</span></div>
+      <div class="term"><span class="p">prizma$</span> uptime
+2 dakika 14 saniye
+<span class="p">prizma$</span> </div>
+    </div>
+    <div class="dim"></div>
+    <div class="c-pal">
+      <div class="c-in">klavye<span class="cur"></span></div>
+      <div class="c-grp">EYLEMLER</div>
+      <div class="c-res hl"><span class="ico c-set">A</span><span>Klavye düzenini değiştir <span class="app">· Ayarlar</span></span><span class="k">Enter</span></div>
+      <div class="c-res"><span class="ico c-set">A</span><span>Klavye kısayolları <span class="app">· Ayarlar</span></span></div>
+      <div class="c-res"><span class="ico c-edit">M</span><span>Klavyeyle ilgili notları ara <span class="app">· Metin</span></span></div>
+      <div class="c-grp">UYGULAMALAR</div>
+      <div class="c-res"><span class="ico c-set">A</span><span>Ayarlar</span></div>
+    </div>
+  </div></div>
+</section>
+
+<footer>Önerim: A'nın görev çubuğu ile C'nin komut merkezi birlikte. Herkes için tanıdık, ama Prizma'yı farklı kılan eylem araması da baştan var.</footer>
+
+<script>
+function fit() {
+  document.querySelectorAll('.frame').forEach(f => {
+    f.querySelector('.screen').style.transform = 'scale(' + (f.clientWidth / 1280) + ')';
+  });
+}
+addEventListener('resize', fit); fit();
+document.querySelectorAll('.toggle button').forEach(b => b.addEventListener('click', () => {
+  document.documentElement.dataset.theme = b.dataset.set;
+  document.querySelectorAll('.toggle button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+}));
+</script>
+</body>
+</html>

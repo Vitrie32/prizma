@@ -24,7 +24,33 @@
 #define SYS_UPTIME  13  /* uptime() -> milliseconds since boot */
 #define SYS_SYSINFO 14  /* sysinfo(struct prizma_sysinfo *out) -> 0 */
 #define SYS_PROCLIST 15 /* proclist(struct prizma_procinfo *out, uint64_t max) -> number of entries written */
-#define SYS_COUNT   16
+/* v0.3: graphics, input, shared memory, messages, pipes */
+#define SYS_FB_MAP   16 /* fb_map(struct prizma_fb_info *out) -> 0; maps the framebuffer and makes the caller the
+                           display owner: from then on keyboard and mouse input arrive as messages (see below)
+                           instead of going to the console. -PRIZMA_EBUSY if another live process owns it. */
+#define SYS_SHM_CREATE 17 /* shm_create(uint64_t size) -> id (> 0); memory is zeroed, freed when no process maps it */
+#define SYS_SHM_MAP  18 /* shm_map(int id) -> user address (page-aligned), or negative error */
+#define SYS_SHM_UNMAP 19 /* shm_unmap(int id) -> 0 */
+#define SYS_REGISTER 20 /* register(const char *name) -> 0; names this process as a service (e.g. "display") */
+#define SYS_LOOKUP   21 /* lookup(const char *name) -> pid of the service, or -PRIZMA_ENOENT */
+#define SYS_SEND     22 /* send(int pid, const void *msg, uint64_t len) -> 0; asynchronous, len <= PRIZMA_MSG_MAX,
+                           -PRIZMA_EAGAIN if the receiver's queue is full, -PRIZMA_ESRCH if it does not exist */
+#define SYS_RECV     23 /* recv(struct prizma_msg *out, int64_t timeout_ms) -> 0, -PRIZMA_ETIMEDOUT;
+                           timeout_ms -1 waits forever, 0 polls */
+#define SYS_PIPE     24 /* pipe(int fds[2]) -> 0; fds[0] reads, fds[1] writes; 4 KiB buffer */
+#define SYS_SPAWN_FDS 25 /* spawn_fds(path, argv, const int fds[3]) -> pid; the child's fd 0/1/2 are copies of the
+                           caller's fds[i] (-1 = console) */
+#define SYS_KILL     26 /* kill(int pid) -> 0; the process exits with status 137 */
+#define SYS_TIME     27 /* time(struct prizma_time *out) -> 0; local wall clock from the RTC */
+#define SYS_SET_LAYOUT 28 /* set_layout(const char *name) -> 0; "tr" or "us"; NULL name only reports */
+#define SYS_COUNT   29
+
+/* Errors added in v0.3 */
+#define PRIZMA_EAGAIN  11
+#define PRIZMA_EBUSY   16
+#define PRIZMA_ESRCH    3
+#define PRIZMA_EPIPE   32
+#define PRIZMA_ETIMEDOUT 110
 
 #define PRIZMA_EPERM    1
 #define PRIZMA_ENOENT   2
@@ -83,3 +109,67 @@ struct prizma_procinfo {
 
 /* File descriptors 0, 1 and 2 are the console (stdin, stdout, stderr) in every process.
  * Reading stdin returns one edited line at a time (the kernel echoes and handles backspace). */
+
+/* ---- v0.3 structures ---- */
+
+struct prizma_fb_info {
+    uint64_t address;     /* user virtual address of pixel (0,0) */
+    uint32_t width, height;
+    uint32_t pitch;       /* bytes per row */
+    uint32_t bpp;         /* always 32: 0x00RRGGBB */
+};
+
+/* Messages. Kernel-generated messages come from pid 0. */
+#define PRIZMA_MSG_MAX 4096
+struct prizma_msg {
+    uint32_t sender;      /* pid, 0 = kernel */
+    uint32_t len;         /* bytes valid in data */
+    uint8_t data[PRIZMA_MSG_MAX];
+};
+
+/* Input, delivered to the display owner as kernel messages whose data is one prizma_input_event. */
+#define PRIZMA_INPUT_KEY   1
+#define PRIZMA_INPUT_MOUSE 2
+
+#define PRIZMA_MOD_SHIFT 1
+#define PRIZMA_MOD_CTRL  2
+#define PRIZMA_MOD_ALT   4
+#define PRIZMA_MOD_ALTGR 8
+
+/* Key codes: PS/2 set 1 make codes; extended keys (E0 prefix) have 0x100 added.
+ * Useful ones: */
+#define PRIZMA_KEY_ESC       0x01
+#define PRIZMA_KEY_BACKSPACE 0x0E
+#define PRIZMA_KEY_TAB       0x0F
+#define PRIZMA_KEY_ENTER     0x1C
+#define PRIZMA_KEY_LWIN      0x15B
+#define PRIZMA_KEY_UP        0x148
+#define PRIZMA_KEY_DOWN      0x150
+#define PRIZMA_KEY_LEFT      0x14B
+#define PRIZMA_KEY_RIGHT     0x14D
+#define PRIZMA_KEY_HOME      0x147
+#define PRIZMA_KEY_END       0x14F
+#define PRIZMA_KEY_DELETE    0x153
+#define PRIZMA_KEY_F4        0x3E
+
+#define PRIZMA_MOUSE_LEFT   1
+#define PRIZMA_MOUSE_RIGHT  2
+#define PRIZMA_MOUSE_MIDDLE 4
+
+struct prizma_input_event {
+    uint32_t type;        /* PRIZMA_INPUT_* */
+    uint32_t modifiers;   /* PRIZMA_MOD_* held at the time of the event */
+    /* keys */
+    uint32_t keycode;
+    uint32_t pressed;     /* 1 down (and auto-repeat), 0 up */
+    char text[8];         /* UTF-8 text the key produces in the current layout, "" if none (keys only, on press) */
+    /* mouse (relative motion; +y is down) */
+    int32_t dx, dy;
+    uint32_t buttons;     /* PRIZMA_MOUSE_* currently held */
+    int32_t wheel;
+};
+
+struct prizma_time {
+    uint16_t year;
+    uint8_t month, day, hour, minute, second, weekday; /* weekday 0 = Sunday */
+};
