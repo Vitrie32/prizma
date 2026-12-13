@@ -166,12 +166,12 @@ static const char *test_string(void) {
 
 static const char *test_vfs(void) {
     static const char expected[] = "Prizma'ya hoş geldiniz! Welcome to Prizma!\n";
-    struct vnode *bin = vfs_lookup("/bin"), *motd = vfs_lookup("/etc/motd");
+    struct vnode *bin = vfs_lookup("/Sistem/Programlar"), *motd = vfs_lookup("/Sistem/Ayarlar/motd");
     if (!bin || bin->type != PRIZMA_TYPE_DIR) return "missing /bin directory";
     if (!motd || motd->type != PRIZMA_TYPE_FILE || motd->size != sizeof(expected) - 1)
         return "missing or wrong size /etc/motd";
-    if (vfs_lookup("/etc//motd") != motd || vfs_lookup("/bin/../etc/motd") != motd ||
-        vfs_lookup("/.././bin///") != bin || vfs_lookup("/nope")) return "path resolution";
+    if (vfs_lookup("/Sistem/Ayarlar//motd") != motd || vfs_lookup("/Sistem/Programlar/../Ayarlar/motd") != motd ||
+        vfs_lookup("/Sistem/./Programlar///") != bin || vfs_lookup("/nope")) return "path resolution";
 
     char buf[sizeof(expected)];
     if (vfs_read(motd, 0, buf, sizeof(buf)) != sizeof(expected) - 1 ||

@@ -66,8 +66,14 @@
 #define PRIZMA_POWER_OFF    0
 #define PRIZMA_POWER_REBOOT 1
 
-/* File system layout: "/" is the read-only system image (initrd), "/home" is the persistent
- * disk (FAT32, if a disk is attached), "/tmp" lives in memory. */
+/* Paths name a volume first, like "Ev:/Belgeler/notlar.txt":
+ *   Ev:      the user's persistent disk (FAT32; in memory when no disk is attached)
+ *   Sistem:  the read-only system image: Programlar, Ayarlar, Yazı Tipleri
+ *   Geçici:  memory only, empty after every start
+ * A path that starts with "/" is relative to the current volume, any other path to the
+ * working directory. getcwd returns the "Volume:/..." form. */
+#define PRIZMA_PROGRAMS "Sistem:/Programlar"
+#define PRIZMA_HOME     "Ev:/"
 
 #define PRIZMA_EIO      5
 #define PRIZMA_EEXIST  17

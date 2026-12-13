@@ -1,5 +1,5 @@
-/* File system tests for the writable file systems: /home (FAT32 on the disk, or RAM without one)
- * and /tmp (RAM). Leaves "/home/Kalıcı dosya.txt" behind so the build can check the disk image
+/* File system tests for the writable volumes: Ev: (FAT32 on the disk, or RAM without one)
+ * and Geçici: (RAM). Leaves "Ev:/Kalıcı dosya.txt" behind so the build can check the disk image
  * with independent host tools (mtools, fsck.fat). Exits 0 iff every check passes. */
 #include <prizma.h>
 #include <stdio.h>
@@ -87,7 +87,7 @@ static void suite(const char *root) {
     snprintf(path, sizeof(path), "%s/Klasör İki/alt", root);
     char deeper[256];
     snprintf(deeper, sizeof(deeper), "%s/alt", root);
-    check("move directory up and keep contents", mkdir(path) == 0 && write_file("/tmp/x", "", 0, create) &&
+    check("move directory up and keep contents", mkdir(path) == 0 && write_file("Geçici:/x", "", 0, create) &&
           rename(path, deeper) == 0 && listed(root, "alt", PRIZMA_TYPE_DIR));
     check("rename onto existing fails", rename(moved, deeper) == -PRIZMA_EEXIST);
     check("unlink file", unlink(moved) == 0 && open(moved) == -PRIZMA_ENOENT);
@@ -105,26 +105,26 @@ static void suite(const char *root) {
 }
 
 int main(void) {
-    suite("/tmp");
-    suite("/home");
+    suite("Geçici:");
+    suite("Ev:");
 
-    check("system files are read-only", open_flags("/etc/motd", PRIZMA_O_WRITE) == -PRIZMA_EROFS &&
-          mkdir("/bin/x") == -PRIZMA_EROFS && unlink("/etc/motd") == -PRIZMA_EROFS);
-    check("rename between file systems fails", write_file("/tmp/a", "a", 1, PRIZMA_O_WRITE | PRIZMA_O_CREATE) &&
-          rename("/tmp/a", "/home/a") == -PRIZMA_EXDEV);
+    check("system files are read-only", open_flags("Sistem:/Ayarlar/motd", PRIZMA_O_WRITE) == -PRIZMA_EROFS &&
+          mkdir("Sistem:/Programlar/x") == -PRIZMA_EROFS && unlink("Sistem:/Ayarlar/motd") == -PRIZMA_EROFS);
+    check("rename between file systems fails", write_file("Geçici:/a", "a", 1, PRIZMA_O_WRITE | PRIZMA_O_CREATE) &&
+          rename("Geçici:/a", "Ev:/a") == -PRIZMA_EXDEV);
 
     /* A program copied to the disk must run from there. */
     static char exe[64 * 1024];
-    int64_t n = read_file("/bin/hello", exe, sizeof(exe));
-    check("copy a program to /home", n > 0 && write_file("/home/hello", exe, (size_t)n,
+    int64_t n = read_file("Sistem:/Programlar/hello", exe, sizeof(exe));
+    check("copy a program to Ev:", n > 0 && write_file("Ev:/hello", exe, (size_t)n,
           PRIZMA_O_WRITE | PRIZMA_O_CREATE | PRIZMA_O_TRUNC));
     const char *argv[] = { "hello", "diskten", NULL };
-    int status = -1, pid = spawn("/home/hello", argv);
-    check("run a program from /home", pid > 0 && waitpid(pid, &status) == pid && status == 0);
-    unlink("/home/hello");
+    int status = -1, pid = spawn("Ev:/hello", argv);
+    check("run a program from Ev:", pid > 0 && waitpid(pid, &status) == pid && status == 0);
+    unlink("Ev:/hello");
 
     static const char keep[] = "Bu dosya yeniden başlatmadan sonra da durmalı.\n";
-    check("leave a file for the host check", write_file("/home/Kalıcı dosya.txt", keep, sizeof(keep) - 1,
+    check("leave a file for the host check", write_file("Ev:/Kalıcı dosya.txt", keep, sizeof(keep) - 1,
           PRIZMA_O_WRITE | PRIZMA_O_CREATE | PRIZMA_O_TRUNC));
 
     printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);

@@ -148,12 +148,14 @@ $(FONT_ATLAS): tools/mkfont.py $(wildcard $(FONT_INPUTS)) $(FONT_SNAPSHOT)
 $(INITRD): $(FONT_ATLAS) $(FONT_LICENSES) $(USER_BINS) $(ROOT_INPUTS) GNUmakefile
 	@echo "  TAR  $@"
 	@rm -rf $(BUILD)/initrd
-	@mkdir -p $(BUILD)/initrd/bin
-	@cp -R user/root/. $(BUILD)/initrd/
-	@mkdir -p $(BUILD)/initrd/fonts
-	@cp $(FONT_ATLAS) $(FONT_LICENSES) $(BUILD)/initrd/fonts/
-	@cp $(USER_BINS) $(BUILD)/initrd/bin/
-	@llvm-strip --strip-all $(BUILD)/initrd/bin/*  # debug info stays in build/user/bin
+	@# The initrd becomes the Sistem: volume. Sources keep plain ASCII names; the
+	@# user-facing Turkish names are given here.
+	@mkdir -p $(BUILD)/initrd/Programlar $(BUILD)/initrd/Ayarlar "$(BUILD)/initrd/$$(printf 'Yaz\304\261 Tipleri')"
+	@cp -R user/root/etc/. $(BUILD)/initrd/Ayarlar/
+	@cp -R user/root/fonts/. $(FONT_ATLAS) $(FONT_LICENSES) "$(BUILD)/initrd/$$(printf 'Yaz\304\261 Tipleri')/"
+	@cp user/root/README "$(BUILD)/initrd/Beni oku.txt"
+	@cp $(USER_BINS) $(BUILD)/initrd/Programlar/
+	@llvm-strip --strip-all $(BUILD)/initrd/Programlar/*  # debug info stays in build/user/bin
 	@LC_ALL=C tar --format=ustar --sort=name --owner=0 --group=0 --numeric-owner \
 		--mtime=@0 --mode='u+rwX,go+rX,go-w' -cf $@.tmp -C $(BUILD)/initrd .
 	@mv $@.tmp $@

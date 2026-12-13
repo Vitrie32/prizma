@@ -155,7 +155,7 @@ static void launch(int icon,const char *path) {
     if (pid<0) printf("%s başlatılamadı (%d)\n",app_titles[icon],pid);
 }
 /* Settings that survive a reboot live in one small file on the disk. */
-#define SETTINGS_PATH "/home/.ayarlar"
+#define SETTINGS_PATH "Ev:/.ayarlar"
 static void save_settings(void) {
     int fd=open_flags(SETTINGS_PATH,PRIZMA_O_WRITE|PRIZMA_O_CREATE|PRIZMA_O_TRUNC);
     if (fd<0) return;

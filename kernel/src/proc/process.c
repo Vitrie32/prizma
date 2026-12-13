@@ -114,7 +114,7 @@ int process_spawn_fds(const char *path, const char *const *argv, struct process 
     p->pid = next_pid++;
     p->parent = parent;
     for (int i = 0; i < 3; i++) p->fds[i] = file_ref(fds && fds[i] ? fds[i] : file_console());
-    strncpy(p->cwd, parent ? parent->cwd : "/", sizeof(p->cwd) - 1);
+    strncpy(p->cwd, parent ? parent->cwd : "/" VOL_HOME, sizeof(p->cwd) - 1);
     p->next = processes;
     processes = p;
     irq_restore(f);

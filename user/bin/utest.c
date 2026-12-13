@@ -15,7 +15,7 @@ static void test_files(void) {
     static const char line[] = "utest: writing to stdout\n";
     check("write stdout", write(1, line, sizeof(line) - 1) == sizeof(line) - 1);
 
-    int fd = open("/etc/motd");
+    int fd = open("Sistem:/Ayarlar/motd");
     char buf[sizeof(motd)];
     size_t used = 0;
     int64_t n = -1;
@@ -29,16 +29,16 @@ static void test_files(void) {
     if (fd >= 0) check("close motd", close(fd) == 0);
 
     struct prizma_stat info;
-    check("stat motd", stat("/etc/motd", &info) == 0 && info.type == PRIZMA_TYPE_FILE &&
+    check("stat motd", stat("Sistem:/Ayarlar/motd", &info) == 0 && info.type == PRIZMA_TYPE_FILE &&
           info.size == sizeof(motd) - 1);
     struct prizma_dirent entry;
     bool found = false;
     int err;
-    for (uint64_t i = 0; !(err = readdir("/bin", i, &entry)); i++)
+    for (uint64_t i = 0; !(err = readdir(PRIZMA_PROGRAMS, i, &entry)); i++)
         if (!strcmp(entry.name, "hello") && entry.type == PRIZMA_TYPE_FILE && entry.size)
             found = true;
     check("enumerate /bin", found && err == -PRIZMA_ENOENT);
-    check("missing file", open("/nope") == -PRIZMA_ENOENT);
+    check("missing file", open("Sistem:/yok") == -PRIZMA_ENOENT);
     check("invalid write buffer", write(1, (void *)0x10, 1) == -PRIZMA_EFAULT);
 }
 
@@ -91,14 +91,14 @@ int main(void) {
     check("getpid", getpid() > 0);
 
     int status = -1;
-    const char *hello[] = { "/bin/hello", "from", "utest", NULL };
+    const char *hello[] = { "Sistem:/Programlar/hello", "from", "utest", NULL };
     int pid = spawn(hello[0], hello);
     check("spawn hello and wait for status 0", pid > 0 && waitpid(pid, &status) == pid && status == 0);
     check("wait with no children", waitpid(-1, &status) == -PRIZMA_ECHILD);
 
     int64_t start = uptime();
     check("sleep 50 ms", start >= 0 && sleep(50) == 0 && uptime() - start >= 40);
-    const char *crash[] = { "/bin/crash", NULL };
+    const char *crash[] = { "Sistem:/Programlar/crash", NULL };
     pid = spawn(crash[0], crash);
     status = 0;
     check("NULL fault kills child", pid > 0 && waitpid(pid, &status) == pid && status != 0);

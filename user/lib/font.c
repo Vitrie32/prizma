@@ -14,7 +14,7 @@ static uint8_t *coverage;
 
 bool fonts_load(void) {
     if (records) return true;
-    const char *path = "/fonts/ui.pzf";
+    const char *path = "Sistem:/Yazı Tipleri/ui.pzf";
     struct prizma_stat st;
     size_t header = 4+FONT_COUNT*GLYPHS*sizeof(*records);
     if (stat(path,&st) || st.size < header || st.size > 1024*1024) return false;

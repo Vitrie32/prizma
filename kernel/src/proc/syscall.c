@@ -48,12 +48,26 @@ static struct file *get_file(struct process *p, int64_t fd) {
     return fd >= 0 && fd < MAX_FDS ? p->fds[fd] : NULL;
 }
 
-/* Turns path (absolute, or relative to cwd) into a normalized absolute path in out. */
+/* Turns a user path ("Ev:/a", "/a" on the current volume, or "a" relative to cwd) into the
+ * kernel's normalized form "/Ev/a". ".." never leaves the volume, like on other systems. */
 static int64_t normalize(const char *cwd, const char *path, char *out) {
     char tmp[PRIZMA_PATH_MAX * 2];
-    int64_t n = path[0] == '/' ? snprintf(tmp, sizeof(tmp), "%s", path) : snprintf(tmp, sizeof(tmp), "%s/%s", cwd, path);
+    const char *colon = NULL;
+    for (const char *p = path; *p && *p != '/'; p++) if (*p == ':') { colon = p; break; }
+    size_t vol_len = 0;
+    int64_t n;
+    if (colon) {
+        vol_len = (size_t)(colon - path);
+        if (!vol_len) return -PRIZMA_ENOENT;
+        n = snprintf(tmp, sizeof(tmp), "/%.*s/%s", (int)vol_len, path, colon + 1);
+    } else {
+        const char *v = cwd + 1;
+        while (v[vol_len] && v[vol_len] != '/') vol_len++;
+        n = path[0] == '/' ? snprintf(tmp, sizeof(tmp), "/%.*s%s", (int)vol_len, v, path)
+                           : snprintf(tmp, sizeof(tmp), "%s/%s", cwd, path);
+    }
     if (n < 0 || n >= (int64_t)sizeof(tmp)) return -PRIZMA_ENAMETOOLONG;
-    size_t len = 0;
+    size_t len = 0, floor = vol_len + 1; /* "/Vol" is as high as ".." goes */
     out[0] = 0;
     for (char *p = tmp; *p;) {
         while (*p == '/') p++;
@@ -63,9 +77,11 @@ static int64_t normalize(const char *cwd, const char *path, char *out) {
         size_t seg = (size_t)(p - start);
         if (seg == 1 && start[0] == '.') continue;
         if (seg == 2 && start[0] == '.' && start[1] == '.') {
-            while (len && out[len - 1] != '/') len--;
-            if (len) len--;
-            out[len] = 0;
+            if (len > floor) {
+                while (len && out[len - 1] != '/') len--;
+                if (len) len--;
+                out[len] = 0;
+            }
             continue;
         }
         if (len + 1 + seg >= PRIZMA_PATH_MAX) return -PRIZMA_ENAMETOOLONG;
@@ -98,10 +114,14 @@ static int64_t sys_chdir(struct process *p, uint64_t user_path) {
 }
 
 static int64_t sys_getcwd(struct process *p, uint64_t user_buf, uint64_t size) {
-    uint64_t len = strlen(p->cwd);
-    if (size < len + 1) return -PRIZMA_ENAMETOOLONG;
-    int r = copy_to_user((void *)user_buf, p->cwd, len + 1);
-    return r ? r : (int64_t)len;
+    /* "/Ev/Belgeler" -> "Ev:/Belgeler" */
+    char out[PRIZMA_PATH_MAX + 2];
+    const char *v = p->cwd + 1, *slash = v;
+    while (*slash && *slash != '/') slash++;
+    int len = snprintf(out, sizeof(out), "%.*s:%s", (int)(slash - v), v, *slash ? slash : "/");
+    if (len < 0 || size < (uint64_t)len + 1) return -PRIZMA_ENAMETOOLONG;
+    int r = copy_to_user((void *)user_buf, out, (uint64_t)len + 1);
+    return r ? r : len;
 }
 
 /* ---- system calls ---- */

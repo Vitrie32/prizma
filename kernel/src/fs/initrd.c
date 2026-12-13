@@ -54,7 +54,7 @@ static struct vnode *add_member(const struct tar_header *h, uint32_t type) {
     path[prefix + name] = 0;
 
     const char *p = path;
-    struct vnode *dir = vfs_root();
+    struct vnode *dir = initrd_root();
     while (*p) {
         while (*p == '/') p++;
         if (!*p) break;

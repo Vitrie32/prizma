@@ -3,7 +3,7 @@
 #include <string.h>
 
 const char *const app_titles[]={"Terminal","Dosyalar","Metin düzenleyici","Sistem izleyici","Ayarlar"};
-const char *const app_paths[]={"/bin/terminal","/bin/files","/bin/editor","/bin/monitor","/bin/settings"};
+const char *const app_paths[]={"Sistem:/Programlar/terminal","Sistem:/Programlar/files","Sistem:/Programlar/editor","Sistem:/Programlar/monitor","Sistem:/Programlar/settings"};
 Rect bar_box(void) { return BOX(0,desk.back.h-BAR,desk.back.w,BAR); }
 Rect menu_box(void) { return BOX(10,bar_box().y-346,min_i(380,desk.back.w-20),338); }
 /* 0 = restart, 1 = power off, in the menu's bottom row */

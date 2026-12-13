@@ -649,6 +649,6 @@ struct vnode *fat_mount(void) {
     root->ops = &fat_ops;
     root->fs = &fat;
     root->fs_cluster = fat.root_cluster;
-    LOG_OK("Disk mounted at /home: FAT32, %u clusters of %u bytes", fat.clusters, fat.cluster_bytes);
+    LOG_OK("Disk mounted as Ev: FAT32, %u clusters of %u bytes", fat.clusters, fat.cluster_bytes);
     return root;
 }

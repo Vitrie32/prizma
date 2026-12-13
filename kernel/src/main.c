@@ -30,18 +30,18 @@ static bool cmdline_has(const char *word) {
 
 static bool run_selftests(void) {
     bool ok = selftest_run();
-    if (vfs_lookup("/bin/utest")) {
-        kprintf("Running /bin/utest in user mode\n");
+    if (vfs_lookup(PROGRAMS_DIR "/utest")) {
+        kprintf("Running utest in user mode\n");
         const char *argv[] = { "utest", NULL };
-        int pid = process_spawn("/bin/utest", argv, NULL);
+        int pid = process_spawn(PROGRAMS_DIR "/utest", argv, NULL);
         int code = pid < 0 ? pid : process_kernel_wait(pid);
         kprintf("  [%s] user mode tests (exit %d)\n", code == 0 ? "PASS" : "FAIL", code);
         ok = ok && code == 0;
     }
-    if (vfs_lookup("/bin/fstest")) {
-        kprintf("Running /bin/fstest in user mode\n");
+    if (vfs_lookup(PROGRAMS_DIR "/fstest")) {
+        kprintf("Running fstest in user mode\n");
         const char *argv[] = { "fstest", NULL };
-        int pid = process_spawn("/bin/fstest", argv, NULL);
+        int pid = process_spawn(PROGRAMS_DIR "/fstest", argv, NULL);
         int code = pid < 0 ? pid : process_kernel_wait(pid);
         kprintf("  [%s] file system tests (exit %d)\n", code == 0 ? "PASS" : "FAIL", code);
         ok = ok && code == 0;
@@ -66,13 +66,13 @@ static void kernel_main(void *arg) {
     }
     if (!cmdline_has("kshell")) {
         const char *argv[] = { "init", NULL };
-        int pid = process_spawn("/bin/init", argv, NULL);
+        int pid = process_spawn(PROGRAMS_DIR "/init", argv, NULL);
         if (pid > 0) {
-            LOG_OK("Started /bin/init (pid %d)", pid);
+            LOG_OK("Started init (pid %d)", pid);
             int code = process_kernel_wait(pid);
             kprintf("init exited with status %d; starting the kernel shell\n", code);
         } else {
-            kprintf("Could not start /bin/init (error %d); starting the kernel shell\n", -pid);
+            kprintf("Could not start init (error %d); starting the kernel shell\n", -pid);
         }
     }
     thread_create("kshell", kernel_shell_thread, NULL, NULL);

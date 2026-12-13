@@ -266,7 +266,7 @@ int main(int argc, char **argv) {
         /* A new, not yet existing file in the home folder. */
         struct prizma_stat st;
         for (int i = 1; i < 1000; i++) {
-            snprintf(path, sizeof(path), i == 1 ? "/home/Yeni metin.txt" : "/home/Yeni metin %d.txt", i);
+            snprintf(path, sizeof(path), i == 1 ? "Ev:/Yeni metin.txt" : "Ev:/Yeni metin %d.txt", i);
             if (stat(path, &st) < 0) break;
         }
     }

@@ -43,9 +43,12 @@ static void setup(void) {
     spool=open(name,O_CREAT|O_EXCL|O_RDWR|O_CLOEXEC,0600);
     if (mailbox<0 || spool<0) abort();
 }
+/* Only the Sistem: volume exists on the host: it is the staged initrd directory. */
 static int file_path(const char *vfs,char out[PATH_MAX]) {
     char path[PATH_MAX];
-    if (!vfs || vfs[0]!='/' || snprintf(path,sizeof(path),"%s%s",vfs_root,vfs)>=(int)sizeof(path))
+    if (!vfs || strncmp(vfs,"Sistem:",7)) return -ENOENT;
+    vfs+=7;
+    if (snprintf(path,sizeof(path),"%s/%s",vfs_root,vfs)>=(int)sizeof(path))
         return -EINVAL;
     if (!realpath(path,out)) return -errno;
     size_t n=strlen(vfs_root);
@@ -148,8 +151,10 @@ static int processes(struct prizma_procinfo *out,size_t cap) {
 }
 static int child(const char *path,char *const *args,const int *fds) {
     char exe[PATH_MAX];
-    if (strncmp(path,"/bin/",5) || strchr(path+5,'/') ||
-        snprintf(exe,sizeof(exe),"%s/%s",exec_root,path+5)>=(int)sizeof(exe) || access(exe,X_OK))
+    static const char prefix[]="Sistem:/Programlar/";
+    size_t n=sizeof(prefix)-1;
+    if (strncmp(path,prefix,n) || strchr(path+n,'/') ||
+        snprintf(exe,sizeof(exe),"%s/%s",exec_root,path+n)>=(int)sizeof(exe) || access(exe,X_OK))
         return -ENOENT;
     pid_t pid=fork();
     if (pid<0) return -errno;

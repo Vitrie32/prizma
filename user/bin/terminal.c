@@ -184,9 +184,9 @@ static bool start_shell(void) {
     if (pipe(out)<0) { close(in[0]); close(in[1]); return false; }
     char parent[16];
     snprintf(parent,sizeof(parent),"%d",getpid());
-    const char *shell[]={"/bin/sh","--pipes",NULL};
-    const char *reader[]={"/bin/terminal","--output",parent,NULL};
-    const char *writer[]={"/bin/terminal","--input",parent,NULL};
+    const char *shell[]={"Sistem:/Programlar/sh","--pipes",NULL};
+    const char *reader[]={"Sistem:/Programlar/terminal","--output",parent,NULL};
+    const char *writer[]={"Sistem:/Programlar/terminal","--input",parent,NULL};
     shell_pid=spawn_fds(shell[0],shell,(int[]){in[0],out[1],out[1]});
     if (shell_pid>0) reader_pid=spawn_fds(reader[0],reader,(int[]){out[0],-1,-1});
     if (reader_pid>0) writer_pid=spawn_fds(writer[0],writer,(int[]){-1,in[1],-1});
@@ -209,6 +209,11 @@ static bool input(const GuiEvent *e) {
     }
     if ((k->modifiers&PRIZMA_MOD_CTRL) && k->keycode==0x2e) { edit[0]=0; caret=0; return true; }
     if ((k->modifiers&PRIZMA_MOD_CTRL) && k->keycode==0x26) { clear_screen(); return true; }
+    /* Ctrl+Shift+V pastes (Ctrl+V alone is a control character in terminals). */
+    if ((k->modifiers&PRIZMA_MOD_CTRL) && (k->modifiers&PRIZMA_MOD_SHIFT) && k->keycode==0x2f) {
+        clipboard_get(&win);
+        return false;
+    }
     switch (k->keycode) {
     case PRIZMA_KEY_LEFT: caret=prev; break;
     case PRIZMA_KEY_RIGHT: caret=next; break;
@@ -254,7 +259,28 @@ int main(int argc,char **argv) {
         if (!e.p.type && e.raw.sender==(unsigned)reader_pid && e.raw.len && e.raw.len<=1025) {
             if (!e.raw.data[0]) break;
             for (unsigned i=1;i<e.raw.len;i++) feed(e.raw.data[i]);
-        } else if (invoked(&e,"clear")) clear_screen();
+        } else if (invoked(&e,"clear") || picked(&e,"clear")) clear_screen();
+        else if (picked(&e,"paste")) clipboard_get(&win);
+        else if (picked(&e,"copy_line")) clipboard_set(&win,edit,strlen(edit));
+        else if (right_clicked(&e,win.surface.clip)) {
+            Menu m;
+            menu_begin(&m);
+            menu_add(&m,"paste","Yapıştır",0);
+            menu_add(&m,"copy_line","Yazılan satırı kopyala",edit[0]?0:MENU_DISABLED);
+            menu_add(&m,"clear","Ekranı temizle",MENU_SEPARATOR);
+            menu_show(&win,&m,e.p.mouse.x,e.p.mouse.y);
+            continue;
+        } else if (e.p.type==D_CLIP_DATA) {
+            /* Paste into the line being edited; stop at the first line break so a paste never runs a command. */
+            const char *text;
+            size_t n,len=strlen(edit);
+            if (!clipboard_text(&e,&text,&n)) continue;
+            size_t take=0;
+            while (take<n && text[take]!='\n' && text[take]!='\r' && len+take+1<sizeof(edit)) take++;
+            memmove(edit+caret+take,edit+caret,len-caret+1);
+            memcpy(edit+caret,text,take);
+            caret+=take;
+        }
         else if (e.p.type==D_KEY) { if (!input(&e)) continue; }
         else if (e.p.type==D_MOUSE && e.p.mouse.wheel) offset+=3*e.p.mouse.wheel;
         else if (e.p.type!=D_RESIZE && e.p.type!=D_FOCUS && e.p.type!=D_BLUR) continue;

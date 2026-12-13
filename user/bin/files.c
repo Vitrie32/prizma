@@ -7,13 +7,13 @@
  * Name entry and delete confirmation happen in the bottom bar, so there are no extra windows. */
 
 static Window win;
-static char path[PRIZMA_PATH_MAX]="/home",notice[160];
+static char path[PRIZMA_PATH_MAX]="Ev:/",notice[160];
 static struct prizma_dirent *entries;
 static Scroll list;
 static int selected=-1, last_row=-1;
 static int64_t last_click;
-static const char *const roots[]={"/home","/tmp","/","/bin"};
-static const char *const names[]={"Ana klasör","Geçici","Sistem","Programlar"};
+static const char *const roots[]={"Ev:/","Geçici:/","Sistem:/","Sistem:/Programlar"};
+static const char *const names[]={"Ev","Geçici","Sistem","Programlar"};
 enum { SIDE=150, HEAD=86, ROW=36, BAR=44, ROOTS=4 };
 
 /* Bottom bar modes */
@@ -26,7 +26,8 @@ static bool before(const struct prizma_dirent *a,const struct prizma_dirent *b) 
     return strcmp(a->name,b->name)<0;
 }
 static bool join(char *out,size_t size,const char *dir,const char *name) {
-    return snprintf(out,size,"%s%s%s",dir,strcmp(dir,"/")?"/":"",name)<(int)size;
+    size_t n=strlen(dir);
+    return snprintf(out,size,"%s%s%s",dir,n && dir[n-1]=='/'?"":"/",name)<(int)size;
 }
 static void load(void) {
     list.count=0;
@@ -59,14 +60,22 @@ static void navigate(const char *next) {
     mode=BROWSE;
     load();
 }
+/* "Ev:/" or "Sistem:/" is the top of a volume. */
+static bool at_top(void) {
+    size_t n=strlen(path);
+    return n>=2 && path[n-1]=='/' && path[n-2]==':';
+}
 static void up(void) {
+    if (at_top()) return;
     char next[sizeof(path)];
     snprintf(next,sizeof(next),"%s",path);
     int i=strlen(next);
-    while (i>1 && next[i-1]!='/') i--;
-    next[max_i(1,i-1)]=0;
+    while (i>0 && next[i-1]!='/') i--;
+    /* keep the slash after "Vol:" */
+    next[(i>=2 && next[i-2]==':')?i:max_i(1,i-1)]=0;
     navigate(next);
 }
+
 static void open_file(const char *file) {
     DisplayPacket p={.type=D_OPEN_FILE};
     snprintf(p.path,sizeof(p.path),"%s",file);
@@ -166,7 +175,7 @@ static void draw(void) {
         list_row(c,r,on);
         label(c,BOX(r.x+14,r.y,r.w-20,r.h),on?TITLE:BODY,INK,names[i]);
     }
-    bool top=!strcmp(path,"/");
+    bool top=at_top();
     if (!top) button(c,BOX(SIDE+12,9,70,32),"Yukarı",false);
     int x=SIDE+(top?16:94);
     for (int i=0;i<4;i++) {
@@ -245,8 +254,8 @@ int main(int argc,char **argv) {
     window_action(&win,"new_folder","Yeni klasör");
     window_action(&win,"new_text","Yeni metin");
     window_action(&win,"refresh","Yenile");
-    navigate(argc>1?argv[1]:"/home");
-    if (strcmp(path,argc>1?argv[1]:"/home")) navigate("/"); /* no such folder: start at the top */
+    navigate(argc>1?argv[1]:"Ev:/");
+    if (strcmp(path,argc>1?argv[1]:"Ev:/")) navigate("Sistem:/"); /* no such folder: start at the system */
     GuiEvent e;
     draw();
     while (window_next(&win,&e,-1)>0 && e.p.type!=D_CLOSE) {
@@ -294,7 +303,7 @@ int main(int argc,char **argv) {
             }
         }
         else if (keydown(&e,PRIZMA_KEY_BACKSPACE) || invoked(&e,"up") ||
-                 (strcmp(path,"/") && clicked(&e,BOX(SIDE+12,9,70,32)))) up();
+                 (!at_top() && clicked(&e,BOX(SIDE+12,9,70,32)))) up();
         else if (invoked(&e,"new_folder") || clicked(&e,tool(0))) start(NEW_FOLDER);
         else if (invoked(&e,"new_text") || clicked(&e,tool(1))) start(NEW_TEXT);
         else if (selected>=0 && clicked(&e,tool(2))) start(RENAME);

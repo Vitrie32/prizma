@@ -40,6 +40,12 @@ struct vnode {
     bool deleted;             /* unlinked while still open */
 };
 
+/* Volume names; in the kernel they are the top-level directories "/Sistem", "/Ev", "/Geçici". */
+#define VOL_SYSTEM "Sistem"
+#define VOL_HOME   "Ev"
+#define VOL_TEMP   "Ge\xc3\xa7ici"
+#define PROGRAMS_DIR "/Sistem/Programlar"
+
 void vfs_init(void);
 struct vnode *vfs_root(void);
 /* Absolute path lookup ("/bin/sh"). Handles repeated and trailing slashes, "." and "..". NULL if missing. */

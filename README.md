@@ -16,18 +16,30 @@ A hobby operating system written from scratch for x86_64, in C. Boots with
 
 ## Status
 
+**v0.5.0 "Zümrüt"**: Prizma's own layout, right-click everywhere.
+
+- Volumes instead of a Unix tree: `Ev:` (your persistent disk), `Sistem:` (read-only, with
+  `Programlar`, `Ayarlar`, `Yazı Tipleri`), `Geçici:` (memory). Paths look like
+  `Ev:/Belgeler/notlar.txt`; a path starting with `/` stays on the current volume
+- Right-click menus, drawn by the desktop so every app looks the same: desktop, title bars,
+  taskbar buttons, Dosyalar, Metin düzenleyici, Terminal
+- Clipboard: Ctrl+C / Ctrl+X / Ctrl+V and selection (Shift+arrows, mouse drag, Ctrl+A) in the
+  editor; paste in Terminal (Ctrl+Shift+V or right-click)
+- Window snapping (drag to a screen edge, or Win + arrow keys), Alt+Tab switcher, resizing from
+  the right and bottom edges; the start menu opens when the Windows key is released on its own
+
 **v0.4.0 "Safir"**: files that stay.
 
-- `/home` is a FAT32 disk (`disk.img`, 64 MiB, created on the first `make run` and kept by `make clean`);
-  it also opens on Linux: `mdir -i disk.img ::/`. `/tmp` lives in memory, `/` is the read-only system
+- A persistent FAT32 disk (`disk.img`, 64 MiB, created on the first `make run` and kept by `make clean`);
+  it also opens on Linux: `mdir -i disk.img ::/`
 - Kernel: PCI, virtio-blk, sector cache, VFS with mounts, FAT32 with long (Turkish) file names,
   working directory per process, relative paths
-- Dosyalar: new folder, new text file, rename, delete (with confirmation); starts in `/home`
+- Dosyalar: new folder, new text file, rename, delete (with confirmation); starts in `Ev:`
 - Metin düzenleyici: edit and save text (Ctrl+S); system files open read-only
 - Shell: `cd`, `pwd`, `> >> <` redirection; new `mkdir`, `rm [-r]`, `mv`, `cp`, `touch`
 - Start menu: Yeniden başlat / Kapat. The keyboard layout is remembered across reboots
 - New logo ("Kesik P") and mouse cursor; absolute mouse in QEMU, no pointer grab needed
-- `make test` runs `/bin/fstest` and then checks the disk image with `fsck.fat` and mtools
+- `make test` runs `fstest` and then checks the disk image with `fsck.fat` and mtools
 
 **v0.3.0 "Ametist"**: the graphical desktop.
 
@@ -88,8 +100,8 @@ kernel/src/fs       Read-only VFS and USTAR initrd reader
 kernel/src/shell    Kernel shell and self-tests
 user/include/       Userspace syscall and libc headers
 user/lib/           Program entry, syscall wrappers, console I/O and allocator
-user/bin/           Static user programs, installed in /bin
-user/root/          Files staged alongside /bin in the initrd
+user/bin/           Static user programs, installed in Sistem:/Programlar
+user/root/          Files staged into the Sistem: volume (etc -> Ayarlar, fonts -> Yazı Tipleri)
 user/user.ld        Userspace ELF layout at 0x400000
 tools/psf2c.py      Converts a PSF console font into the C glyph table
 ```

@@ -11,7 +11,7 @@ static void help(void) {
     printf("Programlar:");
     struct prizma_dirent entry;
     int result;
-    for (uint64_t i = 0; (result = readdir("/bin", i, &entry)) == 0; i++)
+    for (uint64_t i = 0; (result = readdir(PRIZMA_PROGRAMS, i, &entry)) == 0; i++)
         if (entry.type == PRIZMA_TYPE_FILE) printf(" %s", entry.name);
     putchar('\n');
     if (result != -PRIZMA_ENOENT) printf("help: klasör okunamadı (%d)\n", result);
@@ -46,7 +46,7 @@ static void run(const char **argv) {
         goto done;
     }
     if (!strcmp(name, "cd")) {
-        int r = chdir(argv[1] ? argv[1] : "/home");
+        int r = chdir(argv[1] ? argv[1] : PRIZMA_HOME);
         if (r < 0) printf("cd: %s: %s\n", argv[1], strerror_tr(r));
         goto done;
     }
@@ -63,8 +63,8 @@ static void run(const char **argv) {
     }
     char buf[PRIZMA_PATH_MAX];
     const char *path = name;
-    if (!strchr(name, '/')) {
-        if (snprintf(buf, sizeof(buf), "/bin/%s", name) >= (int)sizeof(buf)) {
+    if (!strchr(name, '/') && !strchr(name, ':')) {
+        if (snprintf(buf, sizeof(buf), PRIZMA_PROGRAMS "/%s", name) >= (int)sizeof(buf)) {
             printf("%s: yol çok uzun\n", name);
             goto done;
         }

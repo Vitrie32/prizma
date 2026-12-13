@@ -4,7 +4,12 @@
 #include <prizma/mm.h>
 #include <prizma/sched.h>
 
+/* The root holds one directory per volume ("Sistem", "Ev", "Geçici"); user programs never see it,
+ * they write "Ev:/Belgeler" and the system call layer turns that into "/Ev/Belgeler". */
 static struct vnode root = { .name = "/", .type = PRIZMA_TYPE_DIR, .parent = &root, .loaded = true };
+static struct vnode initrd = { .name = "/", .type = PRIZMA_TYPE_DIR, .parent = &initrd, .loaded = true };
+
+struct vnode *initrd_root(void) { return &initrd; }
 static struct mutex fs_lock;
 
 struct vnode *vfs_root(void) { return &root; }
@@ -243,12 +248,14 @@ int vfs_rename(const char *from, const char *to) {
     return r;
 }
 
-/* Builds the tree: initrd at "/", RAM at "/tmp", the disk (or RAM) at "/home". */
+/* Mounts the volumes: the initrd as Sistem, the disk (or RAM) as Ev, RAM as Geçici. */
 void vfs_mount_all(void) {
     mutex_lock(&fs_lock);
-    struct vnode *tmp = vfs_add_child(&root, "tmp", 3, PRIZMA_TYPE_DIR);
-    struct vnode *home = vfs_add_child(&root, "home", 4, PRIZMA_TYPE_DIR);
+    struct vnode *sys = vfs_add_child(&root, VOL_SYSTEM, strlen(VOL_SYSTEM), PRIZMA_TYPE_DIR);
+    struct vnode *tmp = vfs_add_child(&root, VOL_TEMP, strlen(VOL_TEMP), PRIZMA_TYPE_DIR);
+    struct vnode *home = vfs_add_child(&root, VOL_HOME, strlen(VOL_HOME), PRIZMA_TYPE_DIR);
     mutex_unlock(&fs_lock);
+    if (sys) vfs_mount(sys, &initrd);
     if (tmp) { struct vnode *r = ramfs_create_root(); if (r) vfs_mount(tmp, r); }
     if (!home) return;
     struct vnode *disk = fat_mount();
@@ -257,6 +264,6 @@ void vfs_mount_all(void) {
     } else {
         struct vnode *r = ramfs_create_root();
         if (r) vfs_mount(home, r);
-        LOG_INFO("No FAT32 disk: /home lives in memory and is lost on reboot");
+        LOG_INFO("No FAT32 disk: Ev: lives in memory and is lost on reboot");
     }
 }
