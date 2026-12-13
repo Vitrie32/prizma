@@ -36,7 +36,7 @@ static void unmap_fb(struct process *p) {
 static int64_t map_fb(struct process *p, struct prizma_fb_info *info) {
     for (uint64_t i = 0; i < mode_pages(); i++)
         if (!vmm_map_in(p->space, FB_USER_BASE + i * PAGE_SIZE, mode.phys + i * PAGE_SIZE,
-                        VMM_USER | VMM_WRITE | VMM_NX | VMM_PWT))  /* write-through: drawing reaches the screen at once */
+                        VMM_USER | VMM_WRITE | VMM_NX))
             return -PRIZMA_ENOMEM;
     p->fb_mapped = true;
     *info = (struct prizma_fb_info){ .address = FB_USER_BASE, .width = mode.width, .height = mode.height,

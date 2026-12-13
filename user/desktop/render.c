@@ -198,7 +198,46 @@ static void cursor(Canvas c) {
     blit_argb(c,r.x,r.y,r.w,r.h,brand_cursor);
 }
 
+/* Damage is collected while input is handled and composited once the queue is empty, so a
+ * drag that moves a window (old place + new place + cursor) costs one pass, not three. Nearby
+ * rectangles merge; far-apart ones (cursor here, clock there) stay separate. */
+enum { DAMAGE_MAX = 8 };
+static Rect pending[DAMAGE_MAX];
+static int pending_count;
+
+static Rect bounds(Rect a, Rect b) {
+    int x0=min_i(a.x,b.x),y0=min_i(a.y,b.y),x1=max_i(a.x+a.w,b.x+b.w),y1=max_i(a.y+a.h,b.y+b.h);
+    return BOX(x0,y0,x1-x0,y1-y0);
+}
+static long area(Rect r) { return (long)r.w*r.h; }
+
 void paint(Rect damage) {
+    damage=intersection(damage,desk.back.clip);
+    if (!damage.w || !damage.h) return;
+    for (int i=0;i<pending_count;i++) {
+        Rect u=bounds(pending[i],damage);
+        /* merge when the union wastes little: overlapping or adjacent pieces */
+        if (area(u)*3 <= (area(pending[i])+area(damage))*4) {
+            pending[i]=u;
+            return;
+        }
+    }
+    if (pending_count<DAMAGE_MAX) { pending[pending_count++]=damage; return; }
+    for (int i=1;i<pending_count;i++) pending[0]=bounds(pending[0],pending[i]);
+    pending[0]=bounds(pending[0],damage);
+    pending_count=1;
+}
+
+bool paint_pending(void) { return pending_count>0; }
+
+static void compose(Rect damage);
+void paint_flush(void) {
+    int n=pending_count;
+    pending_count=0;
+    for (int i=0;i<n;i++) compose(pending[i]);
+}
+
+static void compose(Rect damage) {
     Canvas c=clipped(desk.back,damage);
     if (!c.clip.w || !c.clip.h) return;
     fill(c,c.clip,0xc9d6e3);

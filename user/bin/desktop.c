@@ -687,8 +687,10 @@ int main(void) {
     paint(desk.back.clip);
     for (;;) {
         struct prizma_msg raw;
-        int rc=msg_recv(&raw,timers());
-        if (rc==-PRIZMA_ETIMEDOUT) continue;
+        /* Drain every queued event first, then draw once. */
+        int64_t wait=timers();
+        int rc=msg_recv(&raw,paint_pending()?0:wait);
+        if (rc==-PRIZMA_ETIMEDOUT) { paint_flush(); continue; }
         if (rc<0) return 1;
         if (!raw.sender && raw.len==sizeof(struct prizma_input_event)) {
             struct prizma_input_event e;

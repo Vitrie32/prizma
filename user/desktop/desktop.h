@@ -48,7 +48,9 @@ Rect task_box(int slot);
 Rect control_box(Rect frame, int index);
 int menu_apps(int ids[ICON_COUNT]);
 int hovered_control(int x, int y);
-void paint(Rect damage);
+void paint(Rect damage);          /* marks damage; drawn by paint_flush */
+bool paint_pending(void);
+void paint_flush(void);
 enum { MENU_ROW = 36, MENU_SEP = 9 };
 Rect ctx_item_box(int i);
 int switch_order(int out[WINDOW_LIMIT]);
