@@ -66,6 +66,23 @@ BEARSSL_OBJ := $(BEARSSL_SRC:user/third_party/bearssl/src/%.c=$(USER_BUILD)/bear
 BEARSSL_LIB := $(USER_BUILD)/libbearssl.a
 ROOT_INPUTS := $(shell find user/root)
 
+# ---- Ufuk (Skyline) web browser: engine library in user/ufuk, window in user/bin/ufuk.c ----
+UFUK_OBJ := $(addprefix $(USER_BUILD)/ufuk/,$(addsuffix .o,dom html css layout paint page image webfont))
+UFUK_LIB := $(USER_BUILD)/libufuk.a
+USER_PROGRAMS += ufuk
+USER_BINS += $(USER_BUILD)/bin/ufuk
+$(UFUK_LIB): $(UFUK_OBJ)
+	@echo "  AR   $@"
+	@rm -f $@
+	@$(AR) rcs $@ $^
+$(USER_BUILD)/bin/ufuk: private APP_LIBS := $(UFUK_LIB) $(GUI_LIB) $(GFX_LIB)
+$(USER_BUILD)/bin/ufuk: $(UFUK_LIB) $(GUI_LIB) $(GFX_LIB)
+# The browser font atlas is a committed snapshot (like ui.pzf); `make webfont` regenerates it.
+.PHONY: webfont
+webfont:
+	python3 tools/mkfont.py --web user/root/fonts/web.pzf --noto "$(NOTO_DIR)" --mono "$(MONO_FONT)"
+-include $(UFUK_OBJ:.o=.d)
+
 # The persistent disk lives next to the sources (not in build/) so `make clean` keeps your files.
 DISK      := disk.img
 DISK_MB   := 64

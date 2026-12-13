@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import struct
+import zlib
 from PIL import Image, ImageFont
 
 CODEPOINTS = list(range(32, 127)) + list(range(160, 256)) + sorted(map(ord, "ğĞıİşŞ"))
@@ -25,12 +26,61 @@ def semibold(medium, bold, char):
     return Image.blend(*layers, .5), (x, y)
 
 
+# Faces and sizes of the browser atlas (web.pzf). Italics stop at 20 px: larger italic text is rare.
+WEB_CODEPOINTS = (list(range(32, 127)) + list(range(160, 256)) + sorted(map(ord, "ğĞıİşŞ")) +
+                  [0x2013, 0x2014, 0x2018, 0x2019, 0x201A, 0x201C, 0x201D, 0x201E, 0x2020, 0x2022,
+                   0x2026, 0x2030, 0x2039, 0x203A, 0x20AC, 0x2122, 0x2212])
+WEB_FACES = (  # face id (see user/ufuk/webfont.h), file, sizes
+    (0, "NotoSans-Regular.ttf", (12, 14, 16, 18, 20, 24, 32)),
+    (1, "NotoSans-Bold.ttf", (12, 14, 16, 18, 20, 24, 32)),
+    (2, "NotoSans-Italic.ttf", (12, 14, 16, 18, 20)),
+    (3, "NotoSans-BoldItalic.ttf", (12, 14, 16, 18, 20)),
+    (4, None, (12, 14, 16, 18)),
+)
+
+
+def web_atlas(args):
+    """PZW1: header, code point table, font table, then one zlib stream of glyph records and masks.
+
+    Glyph record: u32 mask offset, i8 left, i8 top, u8 width, u8 height, u16 advance in 1/16 px."""
+    records, masks, fonts = bytearray(), bytearray(), bytearray()
+    count = 0
+    for face, name, sizes in WEB_FACES:
+        path = args.mono if name is None else args.noto / name
+        for size in sizes:
+            font = ImageFont.truetype(str(path), size)
+            ascent, descent = font.getmetrics()
+            fonts.extend(struct.pack("<BBBB", face, size, ascent, descent))
+            count += 1
+            for cp in WEB_CODEPOINTS:
+                char = chr(cp)
+                mask, (x, y) = bitmap(font, char)
+                box = mask.getbbox()
+                pixels = mask.crop(box) if box else None
+                width, height = pixels.size if pixels else (0, 0)
+                records.extend(struct.pack("<IbbBBH", len(masks), x + (box[0] if box else 0),
+                                           y + (box[1] if box else 0), width, height,
+                                           round(font.getlength(char) * 16)))
+                if pixels:
+                    # 16 coverage levels look the same at these sizes and compress far better.
+                    masks.extend(bytes(min(255, (v + 8) // 17 * 17) for v in pixels.tobytes()))
+    body = zlib.compress(bytes(records + masks), 9)
+    header = struct.pack("<4sIII", b"PZW1", count, len(WEB_CODEPOINTS), len(records) + len(masks))
+    table = struct.pack(f"<{len(WEB_CODEPOINTS)}I", *WEB_CODEPOINTS)
+    args.web.parent.mkdir(parents=True, exist_ok=True)
+    args.web.write_bytes(header + table + bytes(fonts) + body)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path)
+    parser.add_argument("output", type=Path, nargs="?")
+    parser.add_argument("--web", type=Path, help="write the browser atlas (web.pzf) instead")
     parser.add_argument("--noto", type=Path, default=Path("/usr/share/fonts/noto"))
     parser.add_argument("--mono", type=Path, default=Path("/usr/share/fonts/TTF/DejaVuSansMono.ttf"))
     args = parser.parse_args()
+    if args.web:
+        web_atlas(args)
+        return
     records, masks = bytearray(), bytearray()
     for weight, size in (("Regular", 13), ("Regular", 16), ("Medium", 15),
                          ("Bold", 15), ("Bold", 20), ("Mono", 15)):

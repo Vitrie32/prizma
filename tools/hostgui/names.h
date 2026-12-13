@@ -25,3 +25,12 @@
 #define strncmp pz_strncmp
 #define strncpy pz_strncpy
 #define strchr pz_strchr
+/* Wrappers added with the network and file system calls that share a name with a libc function. */
+#define poll pz_poll
+#define socket pz_socket
+#define connect pz_connect
+#define mkdir pz_mkdir
+#define unlink pz_unlink
+#define rename pz_rename
+#define chdir pz_chdir
+#define getcwd pz_getcwd

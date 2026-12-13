@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><title>CSS seçiciler</title>
+<style>
+body{margin:0 auto;max-width:760px;padding:16px 24px}
+p{color:#424242}
+#ozel{color:#c50f1f;font-weight:bold}
+.mavi{color:#0f6cbd}
+p.mavi{border-left:4px solid #0f6cbd;padding-left:10px}
+div > p{margin-left:20px}
+div p em{color:#107c10}
+a[href^="http"]{color:#8764b8}
+a[target]{text-decoration:none}
+li:first-child{font-weight:bold}
+li:last-child{font-style:italic}
+.kutu{display:inline-block;width:140px;height:60px;margin:6px;padding:8px;border:2px solid #333;background:#f0f0f0;vertical-align:top}
+.a{background:#ffd0d0}.b{background:#d0ffd0}.c{background:#d0d0ff}
+.yaz{font:italic bold 20px/1.2 sans-serif}
+.merkez{width:50%;margin:10px auto;background:#e1f0fb;padding:8px;text-align:center}
+.ic{margin:0;background:#cfe6ff}.dis{background:#9bc6f5;padding:12px}
+@media (max-width: 400px){ .esnek{display:none} }
+@media (min-width: 401px){ .esnek{color:#c50f1f} }
+.gizli{display:none}
+</style></head><body>
+<h1>CSS seçiciler ve kademe</h1>
+<p>Normal paragraf.</p>
+<p class="mavi">Sınıf ve etiket birleşimi: mavi solda çizgi.</p>
+<p id="ozel" class="mavi">Kimlik seçici sınıftan güçlüdür: kırmızı ve kalın.</p>
+<div><p>Çocuk seçici: soldan girintili. <em>İç içe em yeşil.</em></p></div>
+<p style="color:#107c10 !important" class="mavi">Satır içi stil: yeşil (important).</p>
+<p><a href="https://example.com">http ile başlayan bağlantı mor</a> ve <a href="x.html">normal bağlantı</a></p>
+<ul><li>İlk madde kalın</li><li>Orta madde</li><li>Son madde eğik</li></ul>
+<div><span class="kutu a">Kutu bir</span><span class="kutu b">Kutu iki</span><span class="kutu c">Kutu üç</span></div>
+<p class="yaz">font kısaltması: eğik kalın yirmi piksel</p>
+<div class="merkez">auto kenar boşluğu ile ortalanmış yüzde genişlik</div>
+<div class="dis"><div class="ic">Kenar boşluğu çökmesi: iç kutu</div></div>
+<p class="esnek">Medya sorgusu: bu satır geniş pencerede kırmızıdır.</p>
+<p class="gizli">Bu satır görünmemeli.</p>
+<p style="margin:0;background:#eee">Boşluk sıfır bir</p><p style="margin:0;background:#ddd">Boşluk sıfır iki</p>
+<p style="border:3px dashed #c50f1f;padding:6px;width:300px">Kesikli kenarlık, sabit genişlik</p>
+<p style="border:2px solid #0f6cbd;border-radius:12px;padding:8px;background:#e1f0fb">Yuvarlatılmış köşeler</p>
+</body></html>

@@ -106,6 +106,83 @@ class Session:
         self.temp.cleanup()
 
 
+KEY = dict(l=0x26, t=0x14, w=0x11, f=0x21, r=0x13, d=0x20, enter=0x1c, tab=0x0f, esc=1, pgdn=0x151, end=0x14f, home=0x147)
+
+
+def ufuk(s):
+    """The browser on the local test pages: a screenshot of every page and the main interactions."""
+    base = "Sistem:/Ayarlar/ufuk-test/"
+    s.launch("ufuk")
+    # The window opens at the first cascade position; a double click on its title bar maximizes it.
+    s.click(400, 57)
+    s.click(400, 57)
+    s.settle()
+    s.save("ufuk-start")
+
+    def go(url):
+        s.key(KEY["l"], mod=2)
+        s.type(url)
+        s.key(KEY["enter"])
+        s.settle()
+
+    for page in ("yazi", "listeler", "tablolar", "baglantilar", "css", "turkce", "gorsel"):
+        go(base + page + ".html")
+        s.save("ufuk-" + page)
+    go(base + "uzun.html")
+    s.key(KEY["pgdn"])
+    s.key(KEY["pgdn"])
+    s.save("ufuk-uzun")
+
+    # Find in page: matches are highlighted and counted.
+    s.key(KEY["f"], mod=2)
+    s.type("kaydırma")
+    s.save("ufuk-bul")
+    s.key(KEY["esc"])
+
+    # Forms: type into a field, pick a select option, toggle a checkbox and submit (GET).
+    go(base + "form.html")
+    s.click(480, 275)  # name field: the caret goes to the end of "Ayşe"
+    s.type(" Yılmaz")
+    s.key(0x0e)
+    s.click(335, 519)  # checkbox: off
+    s.click(436, 542)  # radio B
+    s.save("ufuk-form-doldur")
+    s.click(364, 443)  # select: opens the options menu drawn by the desktop
+    s.save("ufuk-secim-menusu")
+    s.click(410, 466)  # first option
+    s.click(100, 400)
+    s.key(KEY["end"])
+    s.save("ufuk-form-alt")
+    s.click(432, 669)  # "Ara": GET to form.html?... with the typed values
+    s.settle()
+    s.save("ufuk-form-gonderildi")
+
+    # Links: hover shows the address in the status line, a click navigates, Alt+Left returns.
+    go(base + "baglantilar.html")
+    s.move(380, 284)
+    s.save("ufuk-baglanti-ustunde")
+    s.click(380, 284)
+    s.settle()
+    s.key(0x14b, mod=4)  # Alt+Left
+    s.settle()
+    s.move(380, 284, 2)  # right button: the page context menu with link entries
+    s.move(380, 284)
+    s.save("ufuk-sag-tik-menusu")
+    s.key(KEY["esc"])
+    s.move(1000, 300)
+
+    # Tabs and bookmarks.
+    s.key(KEY["t"], mod=2)
+    go(base + "listeler.html")
+    s.key(KEY["d"], mod=2)
+    s.save("ufuk-sekmeler-yer-imi")
+    assert (s.directory / "ev" / ".ufuk" / "yer-imleri").read_text().startswith(base + "listeler.html\tListeler")
+    s.key(KEY["w"], mod=2)
+    s.settle()
+    s.key(0x3e, mod=4)  # Alt+F4 closes the browser
+    s.settle()
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     s = Session()
@@ -161,6 +238,8 @@ def main():
         s.until(lambda: (s.directory / "layout").read_text() == "us")
         s.click(1155, 773)
         s.until(lambda: (s.directory / "layout").read_text() == "tr")
+
+        ufuk(s)
 
         # Short, unknown and unauthorized messages must leave the desktop intact.
         for data in (b"", b"x", struct.pack("<I", 0xffffffff), struct.pack("<I", 0x50330004)):

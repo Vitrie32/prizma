@@ -38,14 +38,22 @@ static void setup(void) {
     char name[64];
     snprintf(name,sizeof(name),"pid.%d",getpid());
     if (mkfifo(name,0600)) abort();
+    mkdirat(AT_FDCWD,"ev",0700); /* not mkdir: libhost.a has a Prizma mkdir that calls back here */
     mailbox=open(name,O_RDWR|O_CLOEXEC);
     snprintf(name,sizeof(name),"out.%d",getpid());
     spool=open(name,O_CREAT|O_EXCL|O_RDWR|O_CLOEXEC,0600);
     if (mailbox<0 || spool<0) abort();
 }
-/* Only the Sistem: volume exists on the host: it is the staged initrd directory. */
+/* Sistem: is the staged initrd directory. Ev: is a private "ev" directory in the working directory,
+ * so apps that save settings (the browser's bookmarks) work in the harness. */
 static int file_path(const char *vfs,char out[PATH_MAX]) {
     char path[PATH_MAX];
+    if (vfs && !strncmp(vfs,"Ev:",3)) {
+        vfs+=3;
+        while (*vfs=='/') vfs++;
+        if (strstr(vfs,"..") || snprintf(out,PATH_MAX,"ev/%s",vfs)>=PATH_MAX) return -EPERM;
+        return 0;
+    }
     if (!vfs || strncmp(vfs,"Sistem:",7)) return -ENOENT;
     vfs+=7;
     if (snprintf(path,sizeof(path),"%s/%s",vfs_root,vfs)>=(int)sizeof(path))
@@ -179,10 +187,17 @@ int64_t host_syscall(int64_t number,uintptr_t a,uintptr_t b,uintptr_t c) {
         ssize_t n=number==SYS_READ?read(a,(void *)b,c):write(a,(const void *)b,c);
         return n<0?-errno:n;
     }
-    case SYS_OPEN:
+    case SYS_OPEN: {
         rc=file_path((const char *)a,path);
         if (rc) return rc;
-        rc=open(path,O_RDONLY|O_CLOEXEC); return rc<0?-errno:rc;
+        int flags=O_RDONLY;
+        if (b&PRIZMA_O_WRITE) flags=O_WRONLY|(b&PRIZMA_O_CREATE?O_CREAT:0)|(b&PRIZMA_O_TRUNC?O_TRUNC:0)|(b&PRIZMA_O_APPEND?O_APPEND:0);
+        rc=open(path,flags|O_CLOEXEC,0600); return rc<0?-errno:rc;
+    }
+    case SYS_MKDIR:
+        rc=file_path((const char *)a,path);
+        if (rc) return rc;
+        return mkdirat(AT_FDCWD,path,0700)?-errno:0;
     case SYS_CLOSE: return close(a)?-errno:0;
     case SYS_GETPID: return getpid();
     case SYS_SPAWN: case SYS_SPAWN_FDS: return child((const char *)a,(char *const *)b,(int *)c);

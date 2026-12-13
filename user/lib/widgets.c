@@ -28,7 +28,7 @@ void scrollbar(Canvas c, Rect r, Scroll s) {
     rounded(c,BOX(r.x,r.y+y,r.w,h),2,0x999999,0x999999);
 }
 void app_icon(Canvas c, int x, int y, enum AppIcon icon) {
-    static const Color colors[] = {0x303030,0xa16a00,ACCENT,0x107c10,0x616161};
+    static const Color colors[] = {0x303030,0xa16a00,ACCENT,0x107c10,0x616161,0x0e7a8a};
     Color bg = colors[icon];
     rounded(c,BOX(x,y,22,22),5,bg,bg);
     switch (icon) {
@@ -49,6 +49,13 @@ void app_icon(Canvas c, int x, int y, enum AppIcon icon) {
             fill(c,BOX(x+4,y+7+i*7,14,1),WHITE);
             fill(c,BOX(x+7+i*5,y+5+i*7,3,5),WHITE);
         }
+        break;
+    case ICON_BROWSER:
+        /* A half sun on a horizon line. */
+        rounded(c,BOX(x+6,y+6,10,10),5,WHITE,WHITE);
+        fill(c,BOX(x+5,y+12,12,6),bg);
+        fill(c,BOX(x+3,y+12,16,2),WHITE);
+        fill(c,BOX(x+7,y+16,8,1),WHITE);
         break;
     default: break;
     }

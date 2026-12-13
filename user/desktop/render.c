@@ -2,10 +2,10 @@
 #include "desktop.h"
 #include <string.h>
 
-const char *const app_titles[]={"Terminal","Dosyalar","Metin düzenleyici","Sistem izleyici","Ayarlar"};
-const char *const app_paths[]={"Sistem:/Programlar/terminal","Sistem:/Programlar/files","Sistem:/Programlar/editor","Sistem:/Programlar/monitor","Sistem:/Programlar/settings"};
+const char *const app_titles[]={"Terminal","Dosyalar","Metin düzenleyici","Sistem izleyici","Ayarlar","Ufuk"};
+const char *const app_paths[]={"Sistem:/Programlar/terminal","Sistem:/Programlar/files","Sistem:/Programlar/editor","Sistem:/Programlar/monitor","Sistem:/Programlar/settings","Sistem:/Programlar/ufuk"};
 Rect bar_box(void) { return BOX(0,desk.back.h-BAR,desk.back.w,BAR); }
-Rect menu_box(void) { return BOX(10,bar_box().y-346,min_i(380,desk.back.w-20),338); }
+Rect menu_box(void) { return BOX(10,bar_box().y-383,min_i(380,desk.back.w-20),375); }
 /* 0 = restart, 1 = power off, in the menu's bottom row */
 Rect power_box(int i) {
     Rect m=menu_box();

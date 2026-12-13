@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><title>Tablolar</title>
+<style>
+body{margin:0 auto;max-width:860px;padding:16px 24px}
+table.temiz{border-collapse:collapse;width:100%}
+table.temiz th,table.temiz td{border:1px solid #d1d1d1;padding:8px 12px;text-align:left}
+table.temiz th{background:#f5f5f5}
+table.temiz tr:nth-child(even) td{background:#fafafa}
+.sag{text-align:right}
+</style></head><body>
+<h1>Tablolar</h1>
+<h3>Kenarlıklı basit tablo</h3>
+<table border="1" cellpadding="6" cellspacing="0">
+<tr><th>Ad</th><th>Şehir</th><th>Yaş</th></tr>
+<tr><td>Ayşe</td><td>İstanbul</td><td>29</td></tr>
+<tr><td>Mehmet</td><td>Ankara</td><td>41</td></tr>
+<tr><td>Şule</td><td>İzmir</td><td>35</td></tr>
+</table>
+<h3>Biçimli tablo (collapse, zebra, yüzde genişlik)</h3>
+<table class="temiz">
+<thead><tr><th style="width:40%">Ürün</th><th>Adet</th><th class="sag">Fiyat</th></tr></thead>
+<tbody>
+<tr><td>Çay bardağı</td><td>6</td><td class="sag">120,00</td></tr>
+<tr><td>Cezve</td><td>1</td><td class="sag">85,50</td></tr>
+<tr><td>Şeker kutusu</td><td>2</td><td class="sag">64,00</td></tr>
+<tr><td>Tepsi</td><td>1</td><td class="sag">210,00</td></tr>
+</tbody>
+<tfoot><tr><th colspan="2">Toplam</th><th class="sag">479,50</th></tr></tfoot>
+</table>
+<h3>colspan ve rowspan</h3>
+<table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse">
+<tr><th colspan="3">Haftalık program</th></tr>
+<tr><td rowspan="2">Sabah</td><td>Pazartesi</td><td>Salı</td></tr>
+<tr><td>Spor</td><td>Okuma</td></tr>
+<tr><td>Akşam</td><td colspan="2" style="text-align:center">Serbest</td></tr>
+</table>
+<h3>Yerleşim tablosu</h3>
+<table width="100%" cellpadding="8" cellspacing="0" bgcolor="#e8eef7">
+<tr><td width="30%" valign="top" bgcolor="#d0dcf0"><b>Menü</b><br>Bir<br>İki<br>Üç</td>
+<td valign="top">Ana içerik burada yer alır. Eski sayfalar düzenlerini tablolarla kurardı: sol sütun menü, sağ sütun içerik. Bu hücre daha uzun metin içerir ki iki sütunun yüksekliği farklı olsun.</td></tr>
+</table>
+<p align="center"><font color="#c50f1f" size="4">Font etiketi ile renkli ve büyük metin.</font></p>
+<center><table border="1" cellpadding="4"><tr><td>Ortalanmış</td><td>tablo</td></tr></table></center>
+</body></html>

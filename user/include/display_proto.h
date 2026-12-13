@@ -17,7 +17,7 @@ enum DisplayType {
 enum { MENU_ITEMS = 12, CLIP_MAX = 3800 };
 enum { MENU_SEPARATOR = 1, MENU_DISABLED = 2 }; /* item flags; a separator is drawn above the item */
 typedef struct { char id[24], label[40]; uint32_t flags; } MenuItem;
-enum AppIcon { ICON_TERMINAL, ICON_FILES, ICON_EDITOR, ICON_MONITOR, ICON_SETTINGS, ICON_COUNT };
+enum AppIcon { ICON_TERMINAL, ICON_FILES, ICON_EDITOR, ICON_MONITOR, ICON_SETTINGS, ICON_BROWSER, ICON_COUNT };
 enum { TILE = 32, MAX_WIDTH = 4096, MAX_HEIGHT = 2160, MAX_ACTIONS = 16 };
 typedef struct {
     uint32_t type;
