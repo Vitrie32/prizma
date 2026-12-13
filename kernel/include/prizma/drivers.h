@@ -43,6 +43,12 @@ void input_mouse_event(int32_t dx, int32_t dy, uint32_t buttons, int32_t wheel);
 /* Absolute pointer position, x and y scaled 0..65535 across the screen (display.c). */
 void input_mouse_absolute(uint32_t x, uint32_t y, uint32_t buttons, int32_t wheel);
 
+/* bga.c: Bochs/QEMU VGA mode setting */
+void bga_init(void);
+bool bga_present(void);
+bool bga_mode_ok(uint32_t w, uint32_t h);
+uint64_t bga_set_mode(uint32_t w, uint32_t h);
+
 /* mouse.c: PS/2 mouse on IRQ12 (IntelliMouse wheel when available) */
 void mouse_init(void);
 bool mouse_is_absolute(void);

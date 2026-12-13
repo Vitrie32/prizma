@@ -18,6 +18,7 @@ size_t display_size(uint32_t type) {
     case D_MENU: return WIRE(menu);
     case D_CLIP_SET: case D_CLIP_DATA: return WIRE(clip);
     case D_CLIP_GET: return 4;
+    case D_DISPLAY_SET: case D_DISPLAY: return WIRE(display);
     case D_FOCUS: case D_BLUR: case D_CLOSE: case D_DESTROY: case D_REJECT: return 4;
     default: return 0;
     }
@@ -46,6 +47,8 @@ bool display_decode(const struct prizma_msg *raw, DisplayPacket *p) {
                 !terminated(p->menu.items[i].label,sizeof(p->menu.items[i].label))) return false;
         return true;
     case D_CLIP_SET: case D_CLIP_DATA: return p->clip.len <= CLIP_MAX;
+    case D_DISPLAY_SET: case D_DISPLAY:
+        return p->display.w >= 0 && p->display.h >= 0 && p->display.w <= MAX_WIDTH && p->display.h <= MAX_HEIGHT;
     case D_OPEN_FILE: return terminated(p->path,sizeof(p->path)) && strchr(p->path,':');
     case D_KEY: return terminated(p->key.text,sizeof(p->key.text));
     case D_LAYOUT_SET: case D_LAYOUT: return p->value <= 1;

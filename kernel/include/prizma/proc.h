@@ -108,6 +108,7 @@ void shm_release_all(struct process *p);
 
 /* display.c */
 int64_t display_map(struct process *p, struct prizma_fb_info *info);
+int64_t display_set_mode(struct process *p, uint32_t w, uint32_t h, struct prizma_fb_info *info);
 void display_release(struct process *p);
 
 /* tty.c: console line discipline for stdin */

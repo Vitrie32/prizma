@@ -62,7 +62,9 @@
 #define SYS_MAP_FILE 42 /* map_file(const char *path, uint64_t *size) -> read-only address of the whole file.
                            Pages are shared between every process that maps the same system file, so
                            large read-only data (fonts, scripts) costs memory once. Sistem: files only. */
-#define SYS_COUNT   43
+#define SYS_DISPLAY_MODE 43 /* display_mode(uint32_t w, uint32_t h, struct prizma_fb_info *out) -> 0; display owner
+                           only: switches the resolution and remaps the framebuffer (out describes it). */
+#define SYS_COUNT   44
 
 #define PRIZMA_O_READ   1
 #define PRIZMA_O_WRITE  2

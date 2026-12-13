@@ -564,6 +564,13 @@ void syscall_dispatch(struct syscall_frame *f) {
     case SYS_WRITE:    r = sys_write(p, (int64_t)f->rdi, f->rsi, f->rdx); break;
     case SYS_READ:     r = sys_read(p, (int64_t)f->rdi, f->rsi, f->rdx); break;
     case SYS_OPEN:     r = sys_open(p, f->rdi, f->rsi); break;
+    case SYS_DISPLAY_MODE: {
+        struct prizma_fb_info info;
+        if (!user_range_ok(f->rdx, sizeof(info), true)) { r = -PRIZMA_EFAULT; break; }
+        r = display_set_mode(p, (uint32_t)f->rdi, (uint32_t)f->rsi, &info);
+        if (!r) r = copy_to_user((void *)f->rdx, &info, sizeof(info));
+        break;
+    }
     case SYS_MAP_FILE: r = sys_map_file(p, f->rdi, f->rsi); break;
     case SYS_SOCKET:   r = sys_socket(p, f->rdi); break;
     case SYS_CONNECT:  r = sys_connect(p, (int64_t)f->rdi, f->rsi, f->rdx, f->r10); break;

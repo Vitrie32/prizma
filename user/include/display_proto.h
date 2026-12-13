@@ -15,7 +15,9 @@ enum DisplayType {
     D_MENU_PICK,  /* server -> client: the chosen item's id */
     D_CLIP_SET,   /* client -> server: put text on the clipboard */
     D_CLIP_GET,   /* client -> server: ask for the clipboard; answered with D_CLIP_DATA */
-    D_CLIP_DATA   /* server -> client: clipboard text */
+    D_CLIP_DATA,  /* server -> client: clipboard text */
+    D_DISPLAY_SET,/* client -> server: switch the screen to display.w x display.h (0 x 0 only asks) */
+    D_DISPLAY     /* server -> client: the current screen size; display.ok is 0 if a switch failed */
 };
 enum { MENU_ITEMS = 12, CLIP_MAX = 3800 };
 enum { MENU_SEPARATOR = 1, MENU_DISABLED = 2 }; /* item flags; a separator is drawn above the item */
@@ -36,6 +38,7 @@ typedef struct {
         uint32_t value;
         struct { int32_t x, y; uint32_t count; MenuItem items[MENU_ITEMS]; } menu;
         struct { uint32_t len; char data[CLIP_MAX]; } clip;
+        struct { int32_t w, h; uint32_t ok; } display;
     };
 } DisplayPacket;
 

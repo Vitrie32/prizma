@@ -108,6 +108,7 @@ void kmain(void) {
     pit_init();
     keyboard_init();
     mouse_init();
+    bga_init();
     virtio_blk_init();
     net_init();
     serial_enable_irq();

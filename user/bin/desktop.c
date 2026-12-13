@@ -152,21 +152,32 @@ static void launch(int icon,const char *path) {
 }
 /* Settings that survive a reboot live in one small file on the disk. */
 #define SETTINGS_PATH "Ev:/.ayarlar"
+static bool resolution_saved; /* only a resolution the user picked is written back */
 static void save_settings(void) {
     int fd=open_flags(SETTINGS_PATH,PRIZMA_O_WRITE|PRIZMA_O_CREATE|PRIZMA_O_TRUNC);
     if (fd<0) return;
-    const char *line=desk.us?"klavye=us\n":"klavye=tr\n";
-    write(fd,line,strlen(line));
+    char text[64];
+    int n=snprintf(text,sizeof(text),"klavye=%s\n",desk.us?"us":"tr");
+    if (resolution_saved) n+=snprintf(text+n,sizeof(text)-n,"ekran=%dx%d\n",desk.back.w,desk.back.h);
+    write(fd,text,n);
     close(fd);
 }
-static bool saved_layout_us(void) {
-    char buf[64]={0};
+/* Reads Ev:/.ayarlar: "klavye=us|tr" and "ekran=WxH". */
+static void read_settings(bool *us,int *w,int *h) {
+    char buf[128]={0};
+    *us=false; *w=*h=0;
     int fd=open(SETTINGS_PATH);
-    if (fd<0) return false;
+    if (fd<0) return;
     read(fd,buf,sizeof(buf)-1);
     close(fd);
-    for (const char *p=buf;*p;p++) if (!strncmp(p,"klavye=us",9)) return true;
-    return false;
+    for (const char *p=buf;*p;p++) {
+        if (!strncmp(p,"klavye=us",9)) *us=true;
+        if (!strncmp(p,"ekran=",6)) {
+            char *end;
+            long x=strtol(p+6,&end,10);
+            if (*end=='x') { *w=(int)x; *h=(int)strtol(end+1,NULL,10); }
+        }
+    }
 }
 static void layout(bool us) {
     if (set_layout(us?"us":"tr")<0) return;
@@ -177,6 +188,39 @@ static void layout(bool us) {
         notify(i,(DisplayPacket){.type=D_LAYOUT,.value=us});
     paint(bar_box());
 }
+/* Switches the screen resolution and fits every window into the new screen. The back buffer
+ * is allocated first so a failure leaves everything as it was. */
+static bool set_resolution(int w,int h) {
+    if (w==desk.back.w && h==desk.back.h) return true;
+    if (w<640 || h<480 || w>MAX_WIDTH || h>MAX_HEIGHT) return false;
+    Color *back=malloc((size_t)w*h*sizeof(Color));
+    if (!back) return false;
+    struct prizma_fb_info fb;
+    if (display_mode((uint32_t)w,(uint32_t)h,&fb)<0 || fb.width!=(uint32_t)w || fb.height!=(uint32_t)h ||
+        fb.pitch%4 || fb.pitch/4<fb.width) { free(back); return false; }
+    free(desk.back.pixels);
+    desk.screen=canvas((Color *)fb.address,w,h,fb.pitch/4);
+    desk.back=canvas(back,w,h,w);
+    desk.menu=false; desk.ctx.open=false; desk.sw.open=false; desk.snap=0;
+    desk.drag=desk.resize=-1;
+    desk.mx=clamp_i(desk.mx,0,w-1); desk.my=clamp_i(desk.my,0,h-1);
+    int area=bar_box().y;
+    for (int i=0;i<WINDOW_LIMIT;i++) {
+        Client *c=&desk.clients[i];
+        if (!c->pid) continue;
+        Rect f=c->frame;
+        if (c->maximized) f=BOX(0,0,w,area);
+        else {
+            f.w=min_i(f.w,w); f.h=min_i(f.h,area);
+            f.x=clamp_i(f.x,0,w-f.w); f.y=clamp_i(f.y,0,area-f.h);
+        }
+        if (f.w!=c->frame.w || f.h!=c->frame.h) { if (set_frame(i,f)) configure(i,D_RESIZE); }
+        else c->frame=f;
+    }
+    paint(desk.back.clip);
+    return true;
+}
+
 /* Places a window in half of the screen (1 left, 2 right). Maximize handles the whole screen. */
 static void snap(int slot,int side) {
     if (slot<0) return;
@@ -302,6 +346,12 @@ static void message(int pid,const DisplayPacket *p) {
         desk.clip_len=min_i(p->clip.len,CLIP_MAX);
         memcpy(desk.clip,p->clip.data,desk.clip_len);
         break;
+    case D_DISPLAY_SET: {
+        bool ok=!p->display.w || set_resolution(p->display.w,p->display.h);
+        if (ok && p->display.w) { resolution_saved=true; save_settings(); }
+        notify(slot,(DisplayPacket){.type=D_DISPLAY,.display={desk.back.w,desk.back.h,ok}});
+        break;
+    }
     case D_CLIP_GET: {
         static DisplayPacket reply;
         reply.type=D_CLIP_DATA;
@@ -628,9 +678,12 @@ int main(void) {
     desk.screen=canvas((Color *)fb.address,fb.width,fb.height,fb.pitch/4);
     desk.back=canvas(malloc((size_t)fb.width*fb.height*4),fb.width,fb.height,fb.width);
     if (!desk.back.pixels || service_register("display")<0 || set_layout("tr")<0) return 1;
-    if (saved_layout_us() && !set_layout("us")) desk.us=true;
+    bool us; int want_w,want_h;
+    read_settings(&us,&want_w,&want_h);
+    if (us && !set_layout("us")) desk.us=true;
     desk.active=desk.drag=desk.capture=desk.resize=-1;
     desk.mx=fb.width/2; desk.my=fb.height/2;
+    if (want_w && set_resolution(want_w,want_h)) resolution_saved=true;
     paint(desk.back.clip);
     for (;;) {
         struct prizma_msg raw;

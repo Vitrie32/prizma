@@ -49,6 +49,8 @@ int ping(uint32_t ip, uint32_t timeout_ms);
 int poll(struct prizma_pollfd *fds, uint32_t count, int64_t timeout_ms);
 /* Maps a Sistem: file read-only and shared; returns its address (or a negative error) and its size. */
 intptr_t map_file(const char *path, uint64_t *size);
+/* Display owner only: switch the screen resolution; out describes the new framebuffer. */
+int display_mode(uint32_t w, uint32_t h, struct prizma_fb_info *out);
 int64_t getcwd(char *buf, uint64_t size);
 /* Short Turkish description of a negative error code, for messages to the user. */
 const char *strerror_tr(int64_t error);
